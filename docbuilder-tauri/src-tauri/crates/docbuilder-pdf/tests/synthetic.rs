@@ -111,10 +111,9 @@ fn i_simboli_non_sono_testo_modificabile() {
     if let Ok(Object::Dictionary(res)) = doc
         .get_dictionary_mut(pid)
         .and_then(|p| p.get_mut(b"Resources"))
+        && let Ok(Object::Dictionary(f)) = res.get_mut(b"Font")
     {
-        if let Ok(Object::Dictionary(f)) = res.get_mut(b"Font") {
-            f.set("F2", sym);
-        }
+        f.set("F2", sym);
     }
     ops.splice(
         pos..pos,
