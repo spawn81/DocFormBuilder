@@ -1,0 +1,100 @@
+# DocBuilder
+
+Editor di moduli PDF per Windows e macOS. Apre un PDF con campi compilabili, ne conserva impaginazione e stili,
+permette di riscrivere il testo, compilare i campi, aggiungerne di nuovi e di esportare un nuovo PDF con i campi ancora compilabili.
+Il file originale non viene mai modificato e nulla lascia il computer.
+
+## Scaricare
+
+Gli installer sono nella pagina **Releases** del repository.
+
+| Sistema | File |
+|---|---|
+| Windows | `DocBuilder_x.y.z_x64-setup.exe` oppure `.msi` |
+| macOS Apple Silicon | `DocBuilder_x.y.z_aarch64.dmg` |
+| macOS Intel | `DocBuilder_x.y.z_x64.dmg` |
+
+I file non sono firmati. Alla prima apertura:
+- **Windows**: SmartScreen mostra "Windows ha protetto il PC". Scegli *Ulteriori informazioni*, poi *Esegui comunque*.
+- **macOS**: tasto destro sull'app, poi *Apri*. Se compare "danneggiata", esegui `xattr -dr com.apple.quarantine /Applications/DocBuilder.app`.
+
+## Uso
+
+| Modalità | Tasto | Cosa fa |
+|---|---|---|
+| Seleziona | `V` | Seleziona, sposta e ridimensiona i campi. Pannello laterale per proprietà e posizione. |
+| Modifica testo | `T` | Clic su una riga del documento per riscriverla. |
+| Compila | `F` | Inserisce i valori direttamente nei campi. |
+| Nuovo campo | menu | Trascina sulla pagina: testo, multilinea, caselle, casella di controllo, scelta singola, menu, elenco. |
+
+Scorciatoie: `Ctrl/⌘+Z` annulla, `Ctrl/⌘+Shift+Z` ripristina, `Ctrl/⌘+E` esporta, `Ctrl/⌘+S` salva il progetto (`.dbproj`),
+`Ctrl/⌘+C/V/D` copia, incolla, duplica un campo, `Canc` elimina, frecce spostano (`Maiusc` = 10 punti), `Alt` durante il trascinamento disattiva le guide.
+
+## Come funziona la modifica del testo
+
+Il testo originale viene sostituito nello stream del PDF, non coperto da un rettangolo: il vecchio testo non resta nel file.
+Cambia solo la parte che hai modificato, nel font del documento. I caratteri che quel font non contiene (nei PDF
+i font sono incorporati solo con i glifi usati) vengono scritti con Liberation Sans/Serif, compatibile con Arial/Times;
+la riga è segnalata con un avviso. Il resto della pagina non si sposta. Il testo più largo dell'originale può
+sovrapporsi al contenuto vicino e viene segnalato.
+
+## Limiti noti
+
+- Non gestisce PDF protetti da password, firme digitali, scansioni (nessun OCR) né pagine ruotate.
+- La modifica del testo è per riga, non per paragrafo, e non riflusso la pagina.
+- Il font sostitutivo di Arial Narrow è Liberation Sans compressa all'82%: molto simile, non identico.
+- pdf.js non incorpora i font standard né le mappe dei caratteri CJK: PDF senza font incorporati o con codifiche orientali possono apparire diversi nell'anteprima.
+- Le modifiche di testo hanno un'anteprima approssimata sullo schermo. Il risultato esatto è nel PDF esportato.
+
+## Sviluppo
+
+Richiede Node ≥ 22.12 (testato con 22.17), pnpm 12 e Rust stabile.
+Su Linux servono anche le dipendenze di sistema di Tauri (`libwebkit2gtk-4.1-dev` e altre, vedi `.github/workflows/ci.yml`).
+
+```bash
+cd docbuilder-tauri
+pnpm install
+pnpm tauri dev        # app desktop
+pnpm test             # test del frontend
+pnpm test:rust        # test del motore PDF
+pnpm tauri build      # installer per il sistema corrente
+```
+
+Nuxt è fissato alla 4.4.8: le versioni 4.5+ richiedono Node ≥ 22.19.
+
+### Interfaccia nel browser
+
+Per lavorare sull'interfaccia senza avviare Tauri:
+
+```bash
+cargo run -p docbuilder-pdf --example dump_fixture --manifest-path src-tauri/Cargo.toml -- \
+  "src-tauri/crates/docbuilder-pdf/tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf" dev-fixtures
+pnpm dev              # poi apri http://127.0.0.1:3000/?demo
+```
+
+### Struttura
+
+```
+docbuilder-tauri/
+  app/                         interfaccia (Nuxt, Vue, Nuxt UI)
+  shared/types/doc.ts          tipi condivisi con il backend
+  tests/                       test Vitest
+  src-tauri/
+    src/                       comandi Tauri
+    crates/docbuilder-pdf/     motore PDF (lopdf), senza dipendenze da Tauri
+.kiro/specs/pdf-form-editor/   requisiti, design e task
+```
+
+## Rilascio
+
+Un tag `v*` avvia `.github/workflows/release.yml`, che compila Windows e macOS (Apple Silicon e Intel) e pubblica la release.
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json` e in `Cargo.toml`.
+
+## Licenze
+
+I font Liberation (SIL OFL 1.1) sono in `docbuilder-tauri/src-tauri/crates/docbuilder-pdf/fonts/`.

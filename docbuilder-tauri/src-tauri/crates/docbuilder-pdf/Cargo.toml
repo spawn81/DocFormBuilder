@@ -1,0 +1,15 @@
+[package]
+name = "docbuilder-pdf"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.92"
+
+[dependencies]
+lopdf = "0.47.0"
+serde = { version = "1.0", features = ["derive"] }
+subsetter = "0.2.6"
+thiserror = "2.0.21"
+ttf-parser = "0.25.1"
+
+[dev-dependencies]
+serde_json = "1.0"

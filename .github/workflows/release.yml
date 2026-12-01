@@ -1,0 +1,58 @@
+name: release
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            args: ''
+          - os: macos-latest
+            args: '--target aarch64-apple-darwin'
+          - os: macos-latest
+            args: '--target x86_64-apple-darwin'
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: pnpm/action-setup@v6
+        with:
+          package_json_file: docbuilder-tauri/package.json
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: docbuilder-tauri/pnpm-lock.yaml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.os == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: docbuilder-tauri/src-tauri
+      - run: pnpm install --frozen-lockfile
+        working-directory: docbuilder-tauri
+      - uses: tauri-apps/tauri-action@v1
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          projectPath: docbuilder-tauri
+          tagName: ${{ github.ref_name }}
+          releaseName: 'DocBuilder ${{ github.ref_name }}'
+          releaseBody: |
+            Editor di moduli PDF per Windows e macOS.
+
+            **Windows**: `.exe` (installer NSIS) oppure `.msi`.
+            **macOS**: `.dmg` per Apple Silicon (aarch64) o Intel (x64).
+
+            I file non sono firmati: Windows SmartScreen e macOS Gatekeeper mostrano un avviso alla prima apertura.
+            Su macOS: tasto destro sull'app, poi "Apri".
+          releaseDraft: false
+          prerelease: false
+          args: ${{ matrix.args }}

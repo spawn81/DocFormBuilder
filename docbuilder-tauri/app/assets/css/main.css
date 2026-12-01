@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "@nuxt/ui";
+
+@theme static {
+  --font-sans: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+  --font-mono: ui-monospace, 'SF Mono', 'Cascadia Mono', Menlo, Consolas, monospace;
+
+  /* Unico colore d'accento: blu desaturato */
+  --color-brand-50: #f1f5fa;
+  --color-brand-100: #dde7f3;
+  --color-brand-200: #bfd1e8;
+  --color-brand-300: #94b2d6;
+  --color-brand-400: #6990c0;
+  --color-brand-500: #4a73a8;
+  --color-brand-600: #3b5d8a;
+  --color-brand-700: #314c70;
+  --color-brand-800: #2b405c;
+  --color-brand-900: #27364d;
+  --color-brand-950: #19232f;
+}
+
+:root {
+  --ui-radius: 0.25rem;
+  --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.12);
+}
+
+.dark {
+  --page-shadow: 0 0 0 1px rgb(255 255 255 / 0.1);
+}
+
+html,
+body,
+#__nuxt {
+  height: 100%;
+}
+
+body {
+  overflow: hidden;
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+input,
+textarea,
+[contenteditable] {
+  user-select: text;
+}
+
+/* Pagina PDF: bianca anche con tema scuro, bordo sottile al posto dell'ombra */
+@utility pdf-page {
+  background: #fff;
+  box-shadow: var(--page-shadow);
+}
+

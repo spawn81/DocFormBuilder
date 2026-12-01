@@ -1,0 +1,909 @@
+//! Estrazione e sostituzione di righe di testo negli stream di contenuto.
+//!
+//! Strategia: ogni operatore di testo originale della riga viene trasformato in un
+//! "avanzamento puro" (`[-n] TJ`), tranne il primo, che scrive il nuovo testo. Il punto
+//! corrente dopo ogni operatore resta identico all'originale, quindi nulla di ciò che segue
+//! si sposta. Il testo vecchio non rimane nel file.
+use crate::cmap::parse_to_unicode;
+use crate::fallback::{FallbackUse, Variant, pdf_string};
+use lopdf::content::{Content, Operation};
+use lopdf::{Document, Object, ObjectId};
+use std::collections::{BTreeMap, HashMap};
+
+#[derive(Debug, thiserror::Error)]
+pub enum TextEditError {
+    #[error("pagina {0} non trovata")]
+    PageNotFound(u32),
+    #[error("riga di testo {0} non trovata")]
+    RunNotFound(usize),
+    #[error("il font della riga non contiene i caratteri: {0:?}")]
+    MissingGlyphs(Vec<char>),
+    #[error("errore PDF: {0}")]
+    Pdf(String),
+}
+
+impl From<lopdf::Error> for TextEditError {
+    fn from(e: lopdf::Error) -> Self {
+        Self::Pdf(e.to_string())
+    }
+}
+
+type M = [f64; 6];
+const IDENT: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+fn mul(a: M, b: M) -> M {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+fn translate(x: f64, y: f64) -> M {
+    [1.0, 0.0, 0.0, 1.0, x, y]
+}
+
+fn num(o: &Object) -> Option<f64> {
+    match o {
+        Object::Integer(i) => Some(*i as f64),
+        Object::Real(r) => Some(*r as f64),
+        _ => None,
+    }
+}
+
+fn nums(ops: &[Object]) -> Vec<f64> {
+    ops.iter().filter_map(num).collect()
+}
+
+// ---------------------------------------------------------------- font
+
+#[derive(Debug, Default, Clone)]
+pub struct FontInfo {
+    pub base_font: String,
+    pub two_byte: bool,
+    pub to_unicode: HashMap<u32, String>,
+    pub inverse: HashMap<char, u32>,
+    widths: HashMap<u32, f64>,
+    default_width: f64,
+}
+
+impl FontInfo {
+    fn width(&self, code: u32) -> f64 {
+        self.widths
+            .get(&code)
+            .copied()
+            .unwrap_or(self.default_width)
+    }
+
+    fn codes(&self, bytes: &[u8]) -> Vec<u32> {
+        if self.two_byte {
+            bytes
+                .chunks(2)
+                .map(|c| {
+                    if c.len() == 2 {
+                        (c[0] as u32) << 8 | c[1] as u32
+                    } else {
+                        c[0] as u32
+                    }
+                })
+                .collect()
+        } else {
+            bytes.iter().map(|b| *b as u32).collect()
+        }
+    }
+
+    fn decode(&self, bytes: &[u8]) -> String {
+        self.codes(bytes)
+            .iter()
+            .map(|c| {
+                self.to_unicode
+                    .get(c)
+                    .cloned()
+                    .unwrap_or_else(|| "\u{FFFD}".into())
+            })
+            .collect()
+    }
+
+    pub fn encode(&self, text: &str) -> Result<Vec<u8>, Vec<char>> {
+        let mut out = vec![];
+        let mut missing = vec![];
+        for ch in text.chars() {
+            match self.inverse.get(&ch) {
+                Some(code) if self.two_byte => out.extend_from_slice(&(*code as u16).to_be_bytes()),
+                Some(code) => out.push(*code as u8),
+                None => {
+                    if !missing.contains(&ch) {
+                        missing.push(ch)
+                    }
+                }
+            }
+        }
+        if missing.is_empty() {
+            Ok(out)
+        } else {
+            Err(missing)
+        }
+    }
+}
+
+fn dict_of<'a>(doc: &'a Document, o: &'a Object) -> Option<&'a lopdf::Dictionary> {
+    match o {
+        Object::Dictionary(d) => Some(d),
+        Object::Reference(id) => doc.get_dictionary(*id).ok(),
+        _ => None,
+    }
+}
+
+fn resolve<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
+    match o {
+        Object::Reference(id) => doc.get_object(*id).unwrap_or(o),
+        _ => o,
+    }
+}
+
+fn load_font(doc: &Document, font: &lopdf::Dictionary) -> FontInfo {
+    let subtype = font
+        .get(b"Subtype")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .unwrap_or(b"");
+    let mut info = FontInfo {
+        base_font: font
+            .get(b"BaseFont")
+            .ok()
+            .and_then(|o| o.as_name().ok())
+            .map(|n| String::from_utf8_lossy(n).into_owned())
+            .unwrap_or_default(),
+        two_byte: subtype == b"Type0",
+        ..Default::default()
+    };
+    if let Ok(tu) = font.get(b"ToUnicode")
+        && let Object::Stream(s) = resolve(doc, tu)
+        && let Ok(data) = s.decompressed_content()
+    {
+        info.to_unicode = parse_to_unicode(&data);
+    }
+    for (code, s) in &info.to_unicode {
+        let mut it = s.chars();
+        if let (Some(c), None) = (it.next(), it.next()) {
+            info.inverse.entry(c).or_insert(*code);
+        }
+    }
+    if info.two_byte {
+        let desc = font
+            .get(b"DescendantFonts")
+            .ok()
+            .map(|o| resolve(doc, o))
+            .and_then(|o| o.as_array().ok())
+            .and_then(|a| a.first())
+            .and_then(|o| dict_of(doc, o));
+        if let Some(d) = desc {
+            info.default_width = d.get(b"DW").ok().and_then(num).unwrap_or(1000.0);
+            if let Some(Object::Array(w)) = d.get(b"W").ok().map(|o| resolve(doc, o)) {
+                let mut i = 0;
+                while i < w.len() {
+                    let Some(first) = num(resolve(doc, &w[i])) else {
+                        break;
+                    };
+                    match w.get(i + 1).map(|o| resolve(doc, o)) {
+                        Some(Object::Array(list)) => {
+                            for (k, v) in list.iter().enumerate() {
+                                if let Some(v) = num(resolve(doc, v)) {
+                                    info.widths.insert(first as u32 + k as u32, v);
+                                }
+                            }
+                            i += 2;
+                        }
+                        Some(last) => {
+                            let (Some(last), Some(v)) =
+                                (num(last), w.get(i + 2).and_then(|o| num(resolve(doc, o))))
+                            else {
+                                break;
+                            };
+                            for c in first as u32..=last as u32 {
+                                info.widths.insert(c, v);
+                            }
+                            i += 3;
+                        }
+                        None => break,
+                    }
+                }
+            }
+        }
+    } else {
+        let first = font.get(b"FirstChar").ok().and_then(num).unwrap_or(0.0) as u32;
+        if let Some(Object::Array(w)) = font.get(b"Widths").ok().map(|o| resolve(doc, o)) {
+            for (k, v) in w.iter().enumerate() {
+                if let Some(v) = num(resolve(doc, v)) {
+                    info.widths.insert(first + k as u32, v);
+                }
+            }
+        }
+        info.default_width = font
+            .get(b"FontDescriptor")
+            .ok()
+            .and_then(|o| dict_of(doc, o))
+            .and_then(|d| d.get(b"MissingWidth").ok().and_then(num))
+            .unwrap_or(0.0);
+    }
+    info
+}
+
+// ---------------------------------------------------------------- interprete
+
+#[derive(Clone)]
+struct GState {
+    ctm: M,
+    font: Vec<u8>,
+    size: f64,
+    tc: f64,
+    tw: f64,
+    tz: f64,
+    tl: f64,
+}
+
+impl Default for GState {
+    fn default() -> Self {
+        Self {
+            ctm: IDENT,
+            font: vec![],
+            size: 0.0,
+            tc: 0.0,
+            tw: 0.0,
+            tz: 100.0,
+            tl: 0.0,
+        }
+    }
+}
+
+/// Un operatore Tj o TJ.
+#[derive(Debug, Clone)]
+struct Fragment {
+    op_index: usize,
+    bt: usize,
+    font: Vec<u8>,
+    size: f64,
+    eff_size: f64,
+    bytes: Vec<u8>,
+    x: f64,
+    y: f64,
+    end_x: f64,
+    /// avanzamento in spazio testo (unità di testo, Th già applicato)
+    advance: f64,
+    tz: f64,
+    tc: f64,
+    tw: f64,
+}
+
+fn show_bytes(ops: &[Object]) -> Vec<u8> {
+    let mut v = vec![];
+    for o in ops {
+        match o {
+            Object::String(s, _) => v.extend_from_slice(s),
+            Object::Array(a) => {
+                for e in a {
+                    if let Object::String(s, _) = e {
+                        v.extend_from_slice(s)
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    v
+}
+
+fn advance_of(font: &FontInfo, st: &GState, operand: &[Object]) -> f64 {
+    let th = st.tz / 100.0;
+    let mut tx = 0.0;
+    let add_str = |s: &[u8], tx: &mut f64| {
+        for code in font.codes(s) {
+            *tx += (font.width(code) / 1000.0 * st.size
+                + st.tc
+                + if !font.two_byte && code == 32 {
+                    st.tw
+                } else {
+                    0.0
+                })
+                * th;
+        }
+    };
+    for o in operand {
+        match o {
+            Object::String(s, _) => add_str(s, &mut tx),
+            Object::Array(a) => {
+                for e in a {
+                    match e {
+                        Object::String(s, _) => add_str(s, &mut tx),
+                        other => {
+                            if let Some(n) = num(other) {
+                                tx -= n / 1000.0 * st.size * th
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    tx
+}
+
+struct Analysis {
+    content: Content,
+    fonts: BTreeMap<Vec<u8>, FontInfo>,
+    fragments: Vec<Fragment>,
+}
+
+fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError> {
+    let data = doc.get_page_content(page_id);
+    let content = Content::decode(&data)?;
+    let mut fonts = BTreeMap::new();
+    if let Ok(map) = doc.get_page_fonts(page_id) {
+        for (name, d) in map {
+            fonts.insert(name, load_font(doc, d));
+        }
+    }
+    let default_font = FontInfo::default();
+    let mut gs = GState::default();
+    let mut stack: Vec<GState> = vec![];
+    let (mut tm, mut tlm) = (IDENT, IDENT);
+    let mut bt = 0usize;
+    let mut fragments = vec![];
+
+    for (i, op) in content.operations.iter().enumerate() {
+        let a = nums(&op.operands);
+        match op.operator.as_str() {
+            "q" => stack.push(gs.clone()),
+            "Q" => {
+                if let Some(s) = stack.pop() {
+                    gs = s
+                }
+            }
+            "cm" if a.len() == 6 => gs.ctm = mul([a[0], a[1], a[2], a[3], a[4], a[5]], gs.ctm),
+            "BT" => {
+                bt += 1;
+                tm = IDENT;
+                tlm = IDENT
+            }
+            "Tf" => {
+                if let Some(Object::Name(n)) = op.operands.first() {
+                    gs.font = n.clone()
+                }
+                if let Some(s) = op.operands.get(1).and_then(num) {
+                    gs.size = s
+                }
+            }
+            "Tc" if !a.is_empty() => gs.tc = a[0],
+            "Tw" if !a.is_empty() => gs.tw = a[0],
+            "Tz" if !a.is_empty() => gs.tz = a[0],
+            "TL" if !a.is_empty() => gs.tl = a[0],
+            "Tm" if a.len() == 6 => {
+                tm = [a[0], a[1], a[2], a[3], a[4], a[5]];
+                tlm = tm
+            }
+            "Td" if a.len() == 2 => {
+                tlm = mul(translate(a[0], a[1]), tlm);
+                tm = tlm
+            }
+            "TD" if a.len() == 2 => {
+                gs.tl = -a[1];
+                tlm = mul(translate(a[0], a[1]), tlm);
+                tm = tlm
+            }
+            "T*" => {
+                tlm = mul(translate(0.0, -gs.tl), tlm);
+                tm = tlm
+            }
+            "Tj" | "TJ" | "'" | "\"" => {
+                if op.operator == "'" || op.operator == "\"" {
+                    tlm = mul(translate(0.0, -gs.tl), tlm);
+                    tm = tlm;
+                }
+                let font = fonts.get(&gs.font).unwrap_or(&default_font);
+                let operand: &[Object] = if op.operator == "\"" {
+                    &op.operands[2.min(op.operands.len())..]
+                } else {
+                    &op.operands
+                };
+                let adv = advance_of(font, &gs, operand);
+                let start = mul(tm, gs.ctm);
+                let end = mul(translate(adv, 0.0), start);
+                if op.operator == "Tj" || op.operator == "TJ" {
+                    fragments.push(Fragment {
+                        op_index: i,
+                        bt,
+                        font: gs.font.clone(),
+                        size: gs.size,
+                        eff_size: (gs.size * start[3]).abs().max((gs.size * start[2]).abs()),
+                        bytes: show_bytes(operand),
+                        x: start[4],
+                        y: start[5],
+                        end_x: end[4],
+                        advance: adv,
+                        tz: gs.tz,
+                        tc: gs.tc,
+                        tw: gs.tw,
+                    });
+                }
+                tm = mul(translate(adv, 0.0), tm);
+            }
+            _ => {}
+        }
+    }
+    Ok(Analysis {
+        content,
+        fonts,
+        fragments,
+    })
+}
+
+// ---------------------------------------------------------------- righe
+
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextRun {
+    pub index: usize,
+    pub text: String,
+    pub font: String,
+    /// nome PostScript del font (`ArialNarrow-Bold`), senza il prefisso del subset
+    pub base_font: String,
+    pub size: f64,
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub fragments: usize,
+}
+
+/// Distanza massima (in corpi del font) tra due frammenti della stessa riga.
+/// Il testo giustificato produce spazi tra parole di oltre 1,5 corpi.
+const MAX_GAP_EM: f64 = 3.0;
+
+/// Indici dei frammenti per riga.
+fn group_runs(an: &Analysis) -> Vec<Vec<usize>> {
+    let mut runs: Vec<Vec<usize>> = vec![];
+    for (fi, f) in an.fragments.iter().enumerate() {
+        // frammenti vuoti o di soli spazi non aprono una riga da soli
+        let joined = match runs.last() {
+            Some(r) => {
+                let p = &an.fragments[*r.last().unwrap()];
+                p.bt == f.bt
+                    && (p.y - f.y).abs() < 0.5
+                    && (f.x - p.end_x) > -0.5 * f.eff_size
+                    && (f.x - p.end_x) < MAX_GAP_EM * f.eff_size
+            }
+            None => false,
+        };
+        if joined {
+            runs.last_mut().unwrap().push(fi)
+        } else {
+            runs.push(vec![fi])
+        }
+    }
+    runs
+}
+
+fn run_text(an: &Analysis, run: &[usize]) -> String {
+    let mut out = String::new();
+    let mut prev_end: Option<f64> = None;
+    for &fi in run {
+        let f = &an.fragments[fi];
+        let font = an.fonts.get(&f.font);
+        let t = font.map(|ft| ft.decode(&f.bytes)).unwrap_or_default();
+        if let Some(pe) = prev_end
+            && f.x - pe > 0.1 * f.eff_size
+            && !out.ends_with(' ')
+            && !t.starts_with(' ')
+        {
+            out.push(' ')
+        }
+        out.push_str(&t);
+        prev_end = Some(f.end_x);
+    }
+    out
+}
+
+fn page_id(doc: &Document, page: u32) -> Result<ObjectId, TextEditError> {
+    doc.get_pages()
+        .get(&page)
+        .copied()
+        .ok_or(TextEditError::PageNotFound(page))
+}
+
+pub fn extract_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditError> {
+    let an = analyze(doc, page_id(doc, page)?)?;
+    let runs = group_runs(&an);
+    Ok(runs
+        .iter()
+        .enumerate()
+        .filter_map(|(index, r)| {
+            let text = run_text(&an, r);
+            if text.trim().is_empty() {
+                return None;
+            }
+            let first = &an.fragments[r[0]];
+            let last = &an.fragments[*r.last().unwrap()];
+            Some(TextRun {
+                index,
+                text,
+                font: String::from_utf8_lossy(&first.font).into_owned(),
+                base_font: an
+                    .fonts
+                    .get(&first.font)
+                    .map(|f| {
+                        f.base_font
+                            .rsplit('+')
+                            .next()
+                            .unwrap_or(&f.base_font)
+                            .to_string()
+                    })
+                    .unwrap_or_default(),
+                size: first.size,
+                x: first.x,
+                y: first.y,
+                width: last.end_x - first.x,
+                fragments: r.len(),
+            })
+        })
+        .collect())
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReplaceOutcome {
+    pub old_width: f64,
+    pub new_width: f64,
+    /// almeno un carattere è stato scritto con il font di ripiego
+    pub used_fallback: bool,
+}
+
+impl ReplaceOutcome {
+    /// vero se il nuovo testo è più largo dell'originale oltre la tolleranza (2%)
+    pub fn overflows(&self) -> bool {
+        self.new_width > self.old_width * 1.02
+    }
+}
+
+/// Modifica richiesta: `run` è l'indice restituito da `extract_runs` sul documento originale.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct Edit {
+    pub page: u32,
+    pub run: usize,
+    pub text: String,
+}
+
+/// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
+pub struct TextEditor {
+    doc: Document,
+    fallbacks: std::collections::BTreeMap<Variant, FallbackUse>,
+}
+
+enum Seg {
+    Orig(Vec<u32>),
+    Fallback(Variant, f64, String),
+}
+
+impl TextEditor {
+    pub fn new(doc: Document) -> Self {
+        Self {
+            doc,
+            fallbacks: Default::default(),
+        }
+    }
+
+    pub fn document(&self) -> &Document {
+        &self.doc
+    }
+
+    /// Sostituisce il testo di una riga (scorciatoia per una sola modifica).
+    pub fn replace_run(
+        &mut self,
+        page: u32,
+        run_index: usize,
+        new_text: &str,
+    ) -> Result<ReplaceOutcome, TextEditError> {
+        let mut r = self.apply(&[Edit {
+            page,
+            run: run_index,
+            text: new_text.to_string(),
+        }])?;
+        Ok(r.remove(0))
+    }
+
+    /// Applica più modifiche. Più modifiche sulla stessa pagina si riferiscono tutte allo stato originale
+    /// della pagina e vengono applicate insieme.
+    pub fn apply(&mut self, edits: &[Edit]) -> Result<Vec<ReplaceOutcome>, TextEditError> {
+        let mut outcomes = vec![None; edits.len()];
+        let mut pages: Vec<u32> = edits.iter().map(|e| e.page).collect();
+        pages.sort();
+        pages.dedup();
+        for page in pages {
+            let pid = page_id(&self.doc, page)?;
+            let an = analyze(&self.doc, pid)?;
+            let runs = group_runs(&an);
+            let mut replacement: std::collections::HashMap<usize, Vec<Operation>> =
+                Default::default();
+            for (ei, edit) in edits.iter().enumerate().filter(|(_, e)| e.page == page) {
+                let run = runs
+                    .get(edit.run)
+                    .ok_or(TextEditError::RunNotFound(edit.run))?;
+                let out = self.edit_run(pid, &an, run, &edit.text, &mut replacement)?;
+                outcomes[ei] = Some(out);
+            }
+            if replacement.is_empty() {
+                continue;
+            }
+            let mut ops = Vec::with_capacity(an.content.operations.len());
+            for (i, op) in an.content.operations.iter().enumerate() {
+                match replacement.remove(&i) {
+                    Some(r) => ops.extend(r),
+                    None => ops.push(op.clone()),
+                }
+            }
+            let bytes = Content { operations: ops }.encode()?;
+            self.doc.change_page_content(pid, bytes)?;
+        }
+        Ok(outcomes
+            .into_iter()
+            .map(|o| o.expect("tutte le modifiche valutate"))
+            .collect())
+    }
+
+    fn edit_run(
+        &mut self,
+        pid: ObjectId,
+        an: &Analysis,
+        run: &[usize],
+        new_text: &str,
+        replacement: &mut std::collections::HashMap<usize, Vec<Operation>>,
+    ) -> Result<ReplaceOutcome, TextEditError> {
+        let refs = char_refs(an, run);
+        let old: Vec<&str> = refs.iter().map(|r| r.text.as_str()).collect();
+        let new: Vec<String> = new_text.chars().map(|c| c.to_string()).collect();
+
+        let max_common = old.len().min(new.len());
+        let mut p = 0;
+        while p < max_common && old[p] == new[p] {
+            p += 1
+        }
+        let mut sfx = 0;
+        while sfx < max_common - p && old[old.len() - 1 - sfx] == new[new.len() - 1 - sfx] {
+            sfx += 1
+        }
+        let (old_lo, old_hi) = (p, old.len() - sfx);
+        let inserted: String = new[p..new.len() - sfx].concat();
+
+        let first_frag = &an.fragments[run[0]];
+        let old_width = an.fragments[*run.last().unwrap()].end_x - first_frag.x;
+        if old_lo == old_hi && inserted.is_empty() {
+            return Ok(ReplaceOutcome {
+                old_width,
+                new_width: old_width,
+                used_fallback: false,
+            });
+        }
+
+        let removed: Vec<(usize, usize)> =
+            refs[old_lo..old_hi].iter().filter_map(|r| r.frag).collect();
+        let (target_k, insert_pos) = if let Some(&(k, pos)) = removed.first() {
+            (k, pos)
+        } else if let Some((k, pos)) = refs[..old_lo].iter().rev().find_map(|r| r.frag) {
+            (k, pos + 1)
+        } else {
+            (0, 0)
+        };
+
+        let mut new_total = old_width;
+        let mut used_fallback = false;
+        for (k, &fi) in run.iter().enumerate() {
+            let f = &an.fragments[fi];
+            let drop: Vec<usize> = removed
+                .iter()
+                .filter(|(kk, _)| *kk == k)
+                .map(|(_, pos)| *pos)
+                .collect();
+            if drop.is_empty() && k != target_k {
+                continue;
+            }
+            let font = an
+                .fonts
+                .get(&f.font)
+                .ok_or_else(|| TextEditError::Pdf("font non trovato".into()))?;
+            let (variant, hscale) = Variant::from_base_font(&font.base_font);
+
+            // segmenti: codici originali, con il testo inserito diviso tra font originale e di ripiego
+            let codes = font.codes(&f.bytes);
+            let mut segs: Vec<Seg> = vec![];
+            let mut push_orig = |segs: &mut Vec<Seg>, c: u32| match segs.last_mut() {
+                Some(Seg::Orig(v)) => v.push(c),
+                _ => segs.push(Seg::Orig(vec![c])),
+            };
+            let insert_here = |segs: &mut Vec<Seg>,
+                               push_orig: &mut dyn FnMut(&mut Vec<Seg>, u32)|
+             -> Result<(), TextEditError> {
+                let mut missing = vec![];
+                for ch in inserted.chars() {
+                    if let Some(c) = font.inverse.get(&ch) {
+                        push_orig(segs, *c);
+                    } else if FallbackUse::has_glyph(variant, ch) {
+                        match segs.last_mut() {
+                            Some(Seg::Fallback(_, _, t)) => t.push(ch),
+                            _ => segs.push(Seg::Fallback(variant, hscale, ch.to_string())),
+                        }
+                    } else {
+                        missing.push(ch);
+                    }
+                }
+                if missing.is_empty() {
+                    Ok(())
+                } else {
+                    Err(TextEditError::MissingGlyphs(missing))
+                }
+            };
+            let mut inserted_done = k != target_k;
+            for (pos, c) in codes.iter().enumerate() {
+                if !inserted_done && pos == insert_pos {
+                    insert_here(&mut segs, &mut push_orig)?;
+                    inserted_done = true;
+                }
+                if !drop.contains(&pos) {
+                    push_orig(&mut segs, *c);
+                }
+            }
+            if !inserted_done {
+                insert_here(&mut segs, &mut push_orig)?;
+            }
+
+            // operatori
+            let orig_state = GState {
+                size: f.size,
+                tz: f.tz,
+                tc: f.tc,
+                tw: f.tw,
+                ..Default::default()
+            };
+            let th = f.tz / 100.0;
+            let mut ops: Vec<Operation> = vec![];
+            let mut new_adv = 0.0;
+            let mut in_fallback = false;
+            let font_name = f.font.clone();
+            for seg in &segs {
+                match seg {
+                    Seg::Orig(v) => {
+                        if in_fallback {
+                            ops.push(Operation::new(
+                                "Tf",
+                                vec![Object::Name(font_name.clone()), Object::Real(f.size as f32)],
+                            ));
+                            ops.push(Operation::new("Tz", vec![Object::Real(f.tz as f32)]));
+                            in_fallback = false;
+                        }
+                        let bytes: Vec<u8> = if font.two_byte {
+                            v.iter().flat_map(|c| (*c as u16).to_be_bytes()).collect()
+                        } else {
+                            v.iter().map(|c| *c as u8).collect()
+                        };
+                        let obj = pdf_string(bytes);
+                        new_adv += advance_of(font, &orig_state, std::slice::from_ref(&obj));
+                        ops.push(Operation::new("TJ", vec![Object::Array(vec![obj])]));
+                    }
+                    Seg::Fallback(var, hs, text) => {
+                        used_fallback = true;
+                        let fb = self
+                            .fallbacks
+                            .entry(*var)
+                            .or_insert_with(|| FallbackUse::new(*var));
+                        fb.pages.insert(pid);
+                        let mut bytes = vec![];
+                        let mut w = 0.0;
+                        for ch in text.chars() {
+                            let cid = fb.cid(ch).expect("glifo verificato");
+                            bytes.extend_from_slice(&cid.to_be_bytes());
+                            w += (FallbackUse::width(*var, ch).unwrap_or(0.0) / 1000.0 * f.size
+                                + f.tc)
+                                * (f.tz * hs / 100.0);
+                        }
+                        new_adv += w;
+                        ops.push(Operation::new(
+                            "Tf",
+                            vec![
+                                Object::Name(var.resource_name().into_bytes()),
+                                Object::Real(f.size as f32),
+                            ],
+                        ));
+                        ops.push(Operation::new("Tz", vec![Object::Real((f.tz * hs) as f32)]));
+                        ops.push(Operation::new(
+                            "TJ",
+                            vec![Object::Array(vec![pdf_string(bytes)])],
+                        ));
+                        in_fallback = true;
+                    }
+                }
+            }
+            if in_fallback {
+                ops.push(Operation::new(
+                    "Tf",
+                    vec![Object::Name(font_name.clone()), Object::Real(f.size as f32)],
+                ));
+                ops.push(Operation::new("Tz", vec![Object::Real(f.tz as f32)]));
+            }
+            let compensation = -(f.advance - new_adv) / (f.size * th) * 1000.0;
+            if compensation.abs() > 1e-6 || ops.is_empty() {
+                ops.push(Operation::new(
+                    "TJ",
+                    vec![Object::Array(vec![Object::Real(compensation as f32)])],
+                ));
+            }
+            replacement.insert(f.op_index, ops);
+            new_total += (new_adv - f.advance) * scale_x(f);
+        }
+        Ok(ReplaceOutcome {
+            old_width,
+            new_width: new_total,
+            used_fallback,
+        })
+    }
+
+    /// Incorpora i font di ripiego usati e restituisce il documento.
+    pub fn finish(mut self) -> Result<Document, TextEditError> {
+        let fallbacks = std::mem::take(&mut self.fallbacks);
+        for fb in fallbacks.values() {
+            fb.embed(&mut self.doc).map_err(TextEditError::Pdf)?;
+        }
+        Ok(self.doc)
+    }
+}
+
+fn scale_x(f: &Fragment) -> f64 {
+    if f.advance.abs() > 1e-9 {
+        (f.end_x - f.x) / f.advance
+    } else {
+        1.0
+    }
+}
+
+/// Elemento di testo di una riga: un codice di un frammento oppure uno spazio sintetico tra frammenti.
+struct CharRef {
+    frag: Option<(usize, usize)>, // (indice nella riga, posizione del codice)
+    text: String,
+}
+
+fn char_refs(an: &Analysis, run: &[usize]) -> Vec<CharRef> {
+    let mut out: Vec<CharRef> = vec![];
+    let mut prev_end: Option<f64> = None;
+    for (k, &fi) in run.iter().enumerate() {
+        let f = &an.fragments[fi];
+        let font = an.fonts.get(&f.font);
+        let codes = font.map(|ft| ft.codes(&f.bytes)).unwrap_or_default();
+        let first_text = codes
+            .first()
+            .and_then(|c| font.and_then(|ft| ft.to_unicode.get(c)));
+        if let Some(pe) = prev_end {
+            let ends_space = out.last().is_some_and(|c| c.text == " ");
+            if f.x - pe > 0.1 * f.eff_size
+                && !ends_space
+                && first_text.map(|t| t.as_str()) != Some(" ")
+            {
+                out.push(CharRef {
+                    frag: None,
+                    text: " ".into(),
+                });
+            }
+        }
+        for (pos, c) in codes.iter().enumerate() {
+            let t = font
+                .and_then(|ft| ft.to_unicode.get(c))
+                .cloned()
+                .unwrap_or_else(|| "\u{FFFD}".into());
+            out.push(CharRef {
+                frag: Some((k, pos)),
+                text: t,
+            });
+        }
+        prev_end = Some(f.end_x);
+    }
+    out
+}
