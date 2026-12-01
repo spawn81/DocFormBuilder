@@ -20,7 +20,10 @@ Gli installer dell'ultima versione sono nella pagina [**Releases**](https://gith
 
 I file non sono firmati. Alla prima apertura:
 - **Windows**: SmartScreen mostra "Windows ha protetto il PC". Scegli *Ulteriori informazioni*, poi *Esegui comunque*.
-- **macOS**: tasto destro sull'app, poi *Apri*. Se compare "danneggiata", esegui `xattr -dr com.apple.quarantine /Applications/DocBuilder.app`.
+- **macOS**: l'app è firmata solo in locale, non da uno sviluppatore registrato. Alla prima apertura compare "sviluppatore non identificato":
+  tasto destro sull'app, poi *Apri*, poi *Apri* di nuovo. In alternativa: *Impostazioni di Sistema → Privacy e sicurezza → Apri comunque*.
+  Se macOS dice che l'app è "danneggiata" (succede con le versioni precedenti alla 0.1.2), esegui
+  `xattr -dr com.apple.quarantine /Applications/DocBuilder.app` e riprova.
 
 ## Uso
 
@@ -94,7 +97,7 @@ docbuilder-tauri/
 Un tag `v*` avvia `.github/workflows/release.yml`, che compila Windows e macOS (Apple Silicon e Intel) e pubblica la release.
 
 ```bash
-git tag v0.1.1 && git push origin v0.1.1
+git tag v0.1.2 && git push origin v0.1.2
 ```
 
 Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json` e in `Cargo.toml`.
