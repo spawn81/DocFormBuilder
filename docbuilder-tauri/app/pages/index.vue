@@ -11,7 +11,7 @@ onMounted(async () => {
     const p = paths.find(x => /\.pdf$/i.test(x))
     if (p && await editor.confirmDiscard()) await editor.openFromPath(p)
   }))
-  unlisten.push(await backend.onCloseRequested(async () => !editor.dirty.value || await backend.confirmDiscard('Ci sono modifiche non salvate. Vuoi uscire senza salvare?')))
+  unlisten.push(await backend.onCloseRequested(async () => !editor.dirty.value || await backend.confirmDiscard(t('msg.discard_exit'))))
 
   // solo sviluppo nel browser: ?demo apre il documento di prova
   if (import.meta.dev && !backend.native && route.query.demo !== undefined) {
@@ -35,27 +35,27 @@ onBeforeUnmount(() => unlisten.forEach(u => u()))
       v-if="editor.loading.value"
       size="2xs"
       class="absolute inset-x-0 top-12 z-30"
-      aria-label="Operazione in corso"
+      :aria-label="t('app.operazione_in_corso')"
     />
-    <div
+    <main
       v-if="editor.info.value"
       class="flex min-h-0 flex-1"
     >
       <ThumbnailRail />
       <DocumentScroller />
       <AppInspector />
-    </div>
-    <div
+    </main>
+    <main
       v-else
       class="flex min-h-0 flex-1 items-center justify-center bg-muted"
     >
       <UEmpty
         icon="i-lucide-file-text"
-        title="Apri un modulo PDF"
-        description="Trascina un file nella finestra oppure scegline uno dal computer. Il file originale non viene mai modificato."
-        :actions="[{ label: 'Apri PDF…', icon: 'i-lucide-folder-open', onClick: () => editor.openDialog() }]"
+        :title="t('app.apri_un_modulo_pdf')"
+        :description="t('app.trascina_un_file_nella_finestra_oppure')"
+        :actions="[{ label: t('empty.open_button'), icon: 'i-lucide-folder-open', onClick: () => editor.openDialog() }]"
       />
-    </div>
+    </main>
     <StatusBar v-if="editor.info.value" />
   </div>
 </template>

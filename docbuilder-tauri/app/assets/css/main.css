@@ -24,6 +24,14 @@
   --page-shadow: 0 0 0 1px rgb(0 0 0 / 0.12);
 }
 
+/* Tema chiaro: tonalità più scure per rispettare il contrasto WCAG AA (4,5:1) */
+:root:not(.dark) {
+  --ui-primary: var(--color-brand-600);
+  --ui-text-muted: var(--color-zinc-600);
+  --ui-error: var(--color-red-700);
+  --ui-warning: var(--color-amber-700);
+}
+
 .dark {
   --page-shadow: 0 0 0 1px rgb(255 255 255 / 0.1);
 }

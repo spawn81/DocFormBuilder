@@ -181,7 +181,7 @@ const combWidth = (f: Field, index: number) => {
       :class="[
         pw.field.border && showFieldBoxes ? '' : 'border-transparent',
         pw.field.background ? '' : (showFieldBoxes ? 'bg-primary/10 hover:bg-primary/20' : ''),
-        selectedFieldId === pw.field.id ? 'outline-2 outline-primary outline-offset-0' : '',
+        selectedFieldId === pw.field.id ? 'outline-2 outline-primary outline-offset-0' : 'focus-within:outline-2 focus-within:outline-primary',
         isSelect ? 'cursor-move' : '',
         tool === 'text' || tool === 'draw' ? 'pointer-events-none' : 'pointer-events-auto'
       ]"
@@ -282,7 +282,7 @@ const combWidth = (f: Field, index: number) => {
         role="checkbox"
         :aria-checked="checked(pw.field)"
         :aria-label="pw.field.name"
-        class="flex size-full items-center justify-center bg-transparent text-black"
+        class="flex size-full items-center justify-center bg-transparent text-black focus-visible:outline-2 focus-visible:outline-primary"
         :class="isFill && !pw.field.readOnly ? 'cursor-pointer' : 'pointer-events-none'"
         @click="isFill && !pw.field.readOnly && editor.setValue(pw.field.id, !checked(pw.field))"
       >
@@ -298,7 +298,7 @@ const combWidth = (f: Field, index: number) => {
         role="radio"
         :aria-checked="radioOn(pw.field, pw.widgetIndex)"
         :aria-label="`${pw.field.name}: ${pw.field.widgets[pw.widgetIndex]?.exportValue}`"
-        class="flex size-full items-center justify-center rounded-full bg-transparent"
+        class="flex size-full items-center justify-center rounded-full bg-transparent focus-visible:outline-2 focus-visible:outline-primary"
         :class="isFill && !pw.field.readOnly ? 'cursor-pointer' : 'pointer-events-none'"
         @click="isFill && !pw.field.readOnly && editor.setValue(pw.field.id, pw.field.widgets[pw.widgetIndex]?.exportValue ?? '')"
       >

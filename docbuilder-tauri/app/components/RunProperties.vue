@@ -16,11 +16,11 @@ const changed = computed(() => current.value !== original.value)
         name="i-lucide-type"
         class="size-4"
       />
-      <span>Riga di testo</span>
-      <span class="ms-auto tabular-nums">pagina {{ page }}</span>
+      <span>{{ t('run.title') }}</span>
+      <span class="ms-auto tabular-nums">{{ t('run.page', { n: page }) }}</span>
     </div>
 
-    <UFormField label="Testo attuale">
+    <UFormField :label="t('run.testo_attuale')">
       <p class="rounded-sm border border-default bg-muted p-2 text-xs break-words whitespace-pre-wrap text-highlighted">
         {{ current }}
       </p>
@@ -28,7 +28,7 @@ const changed = computed(() => current.value !== original.value)
 
     <UFormField
       v-if="changed"
-      label="Testo originale"
+      :label="t('run.testo_originale')"
     >
       <p class="rounded-sm border border-default p-2 text-xs break-words whitespace-pre-wrap text-muted">
         {{ original }}
@@ -40,19 +40,19 @@ const changed = computed(() => current.value !== original.value)
       class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs"
     >
       <dt class="text-muted">
-        Font
+        {{ t('run.font') }}
       </dt>
       <dd class="font-mono">
         {{ meta.baseFont || meta.font }}
       </dd>
       <dt class="text-muted">
-        Corpo
+        {{ t('run.corpo') }}
       </dt>
       <dd class="tabular-nums">
         {{ meta.size }} pt
       </dd>
       <dt class="text-muted">
-        Frammenti
+        {{ t('run.frammenti') }}
       </dt>
       <dd class="tabular-nums">
         {{ meta.fragments }}
@@ -64,7 +64,7 @@ const changed = computed(() => current.value !== original.value)
       color="error"
       variant="subtle"
       icon="i-lucide-circle-alert"
-      title="Modifica non applicabile"
+      :title="t('run.modifica_non_applicabile')"
       :description="check.error ?? undefined"
     />
     <UAlert
@@ -72,22 +72,22 @@ const changed = computed(() => current.value !== original.value)
       color="warning"
       variant="subtle"
       icon="i-lucide-triangle-alert"
-      title="Font sostitutivo"
-      description="Alcuni caratteri non esistono nel font del documento e vengono scritti con un font simile."
+      :title="t('run.font_sostitutivo')"
+      :description="t('run.alcuni_caratteri_non_esistono_nel_font')"
     />
     <UAlert
       v-if="check?.ok && check.overflow"
       color="warning"
       variant="subtle"
       icon="i-lucide-triangle-alert"
-      title="Testo più largo dell'originale"
-      description="Può sovrapporsi al contenuto vicino. La pagina non viene riflusso."
+      :title="t('run.testo_piu_largo_dell_originale')"
+      :description="t('run.puo_sovrapporsi_al_contenuto_vicino_la')"
     />
 
     <UButton
       v-if="changed"
       icon="i-lucide-rotate-ccw"
-      label="Ripristina originale"
+      :label="t('run.ripristina_originale')"
       color="neutral"
       variant="outline"
       class="self-start"

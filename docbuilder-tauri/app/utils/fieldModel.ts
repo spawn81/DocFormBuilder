@@ -1,3 +1,5 @@
+import type { MessageKey } from '~/locales/it'
+import { t } from '~/utils/i18n'
 import type { Field, FieldOp, FieldPatch, FieldValue, HistoryOp, NewField, Rect, Rgb, TextEdit } from '#shared/types/doc'
 
 const rgb = (a: number[] | undefined): Rgb | null => (a && a.length >= 3 ? [a[0]!, a[1]!, a[2]!] : a && a.length === 1 ? [a[0]!, a[0]!, a[0]!] : null)
@@ -102,24 +104,14 @@ export function uniqueName(base: string, taken: Iterable<string>): string {
 
 export function validateFieldName(name: string, taken: Iterable<string>, currentName?: string): string | null {
   const n = name.trim()
-  if (!n) return 'Il nome è obbligatorio.'
-  if (n.split('.').some(p => !p.trim())) return 'Il nome non può avere parti vuote tra i punti.'
-  if (n !== currentName && new Set(taken).has(n)) return 'Esiste già un campo con questo nome.'
+  if (!n) return t('name.required')
+  if (n.split('.').some(p => !p.trim())) return t('name.empty_part')
+  if (n !== currentName && new Set(taken).has(n)) return t('name.duplicate')
   return null
 }
 
-export const kindLabels: Record<string, string> = {
-  text: 'Testo',
-  multiline: 'Testo multilinea',
-  comb: 'Caselle',
-  checkbox: 'Casella di controllo',
-  radio: 'Scelta singola',
-  combo: 'Menu a tendina',
-  list: 'Elenco',
-  button: 'Pulsante',
-  signature: 'Firma',
-  unknown: 'Altro'
-}
+/** Nome leggibile del tipo di campo. */
+export const kindLabel = (kind: string) => t(`kind.${kind}` as MessageKey)
 
 export const kindIcons: Record<string, string> = {
   text: 'i-lucide-text-cursor-input',
@@ -137,6 +129,6 @@ export const kindIcons: Record<string, string> = {
 /** Valore da mostrare come testo di un campo. */
 export function valueText(v: FieldValue | null | undefined): string {
   if (v === null || v === undefined) return ''
-  if (typeof v === 'boolean') return v ? 'Sì' : ''
+  if (typeof v === 'boolean') return v ? t('unit.yes') : ''
   return Array.isArray(v) ? v.join(', ') : v
 }

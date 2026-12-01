@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const editor = useEditor()
 const tab = ref<'props' | 'fields'>('props')
-const items = [{ label: 'Proprietà', value: 'props' }, { label: 'Campi', value: 'fields' }]
+const items = computed(() => [{ label: t('inspector.tab_props'), value: 'props' }, { label: t('inspector.tab_fields'), value: 'fields' }])
 
 watch(() => [editor.selectedFieldId.value, editor.selectedRun.value], () => {
   if (editor.selectedFieldId.value || editor.selectedRun.value) tab.value = 'props'
@@ -11,7 +11,7 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value], () => {
 <template>
   <aside
     class="flex h-full w-80 shrink-0 flex-col border-l border-default bg-default"
-    aria-label="Pannello laterale"
+    :aria-label="t('inspector.pannello_laterale')"
   >
     <div class="shrink-0 border-b border-default p-2">
       <UTabs
@@ -39,11 +39,11 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value], () => {
           class="flex flex-col gap-3 p-4 text-xs text-muted"
         >
           <p class="text-sm text-default">
-            Nessuna selezione
+            {{ t('inspector.nessuna_selezione') }}
           </p>
-          <p>Con <strong class="text-default">Seleziona</strong> clicca un campo per modificarne proprietà, posizione e dimensione.</p>
-          <p>Con <strong class="text-default">Modifica testo</strong> clicca una riga del documento per riscriverla.</p>
-          <p>Con <strong class="text-default">Compila</strong> inserisci i valori direttamente nei campi.</p>
+          <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.select') }}</strong> {{ t('inspector.hint_select') }}</p>
+          <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.text') }}</strong> {{ t('inspector.hint_text') }}</p>
+          <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.fill') }}</strong> {{ t('inspector.hint_fill') }}</p>
         </div>
       </template>
       <FieldList

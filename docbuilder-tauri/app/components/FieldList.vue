@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { kindIcons, kindLabels } from '~/utils/fieldModel'
+import { kindIcons, kindLabel } from '~/utils/fieldModel'
 
 const editor = useEditor()
 const query = ref('')
@@ -9,7 +9,7 @@ const rows = computed(() => {
   const all = [...editor.fields.value.values()]
     .map(f => ({ f, page: f.widgets[0]?.page ?? 0 }))
     .sort((a, b) => a.page - b.page)
-  return q ? all.filter(({ f }) => f.name.toLowerCase().includes(q) || kindLabels[f.kind]!.toLowerCase().includes(q)) : all
+  return q ? all.filter(({ f }) => f.name.toLowerCase().includes(q) || kindLabel(f.kind).toLowerCase().includes(q)) : all
 })
 </script>
 
@@ -19,9 +19,9 @@ const rows = computed(() => {
       <UInput
         v-model="query"
         icon="i-lucide-search"
-        placeholder="Cerca per nome o tipo"
+        :placeholder="t('fieldlist.cerca_per_nome_o_tipo')"
         class="w-full"
-        aria-label="Cerca campi"
+        :aria-label="t('fieldlist.cerca_campi')"
         :ui="{ trailing: 'pe-1' }"
       >
         <template
@@ -33,13 +33,13 @@ const rows = computed(() => {
             color="neutral"
             variant="link"
             size="xs"
-            aria-label="Cancella la ricerca"
+            :aria-label="t('fieldlist.cancella_la_ricerca')"
             @click="query = ''"
           />
         </template>
       </UInput>
       <p class="tabular-nums mt-2 text-xs text-muted">
-        {{ rows.length }} di {{ editor.fields.value.size }} campi
+        {{ t('fieldlist.count', { n: rows.length, total: editor.fields.value.size }) }}
       </p>
     </div>
     <UScrollArea
@@ -59,7 +59,7 @@ const rows = computed(() => {
           class="size-3.5 shrink-0 text-muted"
         />
         <span class="min-w-0 flex-1 truncate font-mono">{{ item.f.name }}</span>
-        <span class="tabular-nums shrink-0 text-muted">p. {{ item.page }}</span>
+        <span class="tabular-nums shrink-0 text-muted">{{ t('fieldlist.page', { n: item.page }) }}</span>
       </button>
     </UScrollArea>
   </div>

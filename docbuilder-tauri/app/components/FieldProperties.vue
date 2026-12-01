@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Field, FieldOption, FieldPatch, Rect, Widget } from '#shared/types/doc'
-import { kindIcons, kindLabels, validateFieldName } from '~/utils/fieldModel'
+import { kindIcons, kindLabel, validateFieldName } from '~/utils/fieldModel'
 import { rectHeight, rectWidth } from '~/utils/geometry'
 
 const props = defineProps<{ field: Field }>()
@@ -29,7 +29,7 @@ watch(() => props.field.id, () => {
   widgetIndex.value = 0
 })
 const widget = computed(() => props.field.widgets[Math.min(widgetIndex.value, props.field.widgets.length - 1)]!)
-const widgetItems = computed(() => props.field.widgets.map((w: Widget, i: number) => ({ label: `${w.exportValue ?? `Area ${i + 1}`} (p. ${w.page})`, value: i })))
+const widgetItems = computed(() => props.field.widgets.map((w: Widget, i: number) => ({ label: `${w.exportValue ?? t('field.area', { n: i + 1 })} (${t('fieldlist.page', { n: w.page })})`, value: i })))
 
 function setRect(i: 0 | 1 | 2 | 3 | 'w' | 'h', v: number | null | undefined) {
   if (v === null || v === undefined || Number.isNaN(v)) return
@@ -50,7 +50,7 @@ const hex = (c: number[] | null) => (c ? `#${c.map(v => Math.round(v * 255).toSt
 const fromHex = (h: string) => [1, 3, 5].map(i => Number.parseInt(h.slice(i, i + 2), 16) / 255)
 
 const valueText = computed(() => (typeof props.field.value === 'string' ? props.field.value : ''))
-const radioItems = computed(() => [{ label: 'Nessuna', value: NONE }, ...props.field.widgets.map((w: Widget) => ({ label: w.exportValue ?? '', value: w.exportValue ?? '' }))])
+const radioItems = computed(() => [{ label: t('field.none_option'), value: NONE }, ...props.field.widgets.map((w: Widget) => ({ label: w.exportValue ?? '', value: w.exportValue ?? '' }))])
 const optionItems = computed(() => [{ label: '---', value: NONE }, ...props.field.options.map((o: FieldOption) => ({ label: o.label, value: o.value }))])
 
 const optionsText = ref('')
@@ -77,12 +77,12 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
         :name="kindIcons[field.kind]"
         class="size-4"
       />
-      <span>{{ kindLabels[field.kind] }}</span>
-      <span class="ms-auto tabular-nums">pagina {{ field.widgets[0]?.page }}</span>
+      <span>{{ kindLabel(field.kind) }}</span>
+      <span class="ms-auto tabular-nums">{{ t('field.page', { n: field.widgets[0]?.page ?? 0 }) }}</span>
     </div>
 
     <UFormField
-      label="Nome"
+      :label="t('field.nome')"
       :error="nameError ?? undefined"
     >
       <div class="flex w-full items-center gap-1">
@@ -100,7 +100,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       </div>
     </UFormField>
 
-    <UFormField label="Valore">
+    <UFormField :label="t('field.valore')">
       <UInput
         v-if="field.kind === 'text' || field.kind === 'comb'"
         :model-value="valueText"
@@ -118,7 +118,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       <USwitch
         v-else-if="field.kind === 'checkbox'"
         :model-value="field.value === true"
-        label="Selezionata"
+        :label="t('field.selezionata')"
         @update:model-value="editor.setValue(field.id, !!$event)"
       />
       <USelect
@@ -138,13 +138,13 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       <span
         v-else
         class="text-xs text-muted"
-      >Non modificabile</span>
+      >{{ t('field.not_editable') }}</span>
     </UFormField>
 
     <UFormField
       v-if="field.kind === 'combo' || field.kind === 'list'"
-      label="Opzioni"
-      help="Una per riga. Usa valore=etichetta per distinguerli."
+      :label="t('field.opzioni')"
+      :help="t('field.una_per_riga_usa_valore_etichetta_per')"
     >
       <UTextarea
         :model-value="optionsText"
@@ -159,8 +159,8 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       v-if="field.kind === 'text' || field.kind === 'comb'"
     >
       <UFormField
-        :label="field.kind === 'comb' ? 'Numero di caselle' : 'Caratteri massimi'"
-        :help="field.kind === 'text' ? '0 = nessun limite' : undefined"
+        :label="field.kind === 'comb' ? t('field.caselle') : t('field.max_chars')"
+        :help="field.kind === 'text' ? t('field.no_limit') : undefined"
       >
         <UInputNumber
           :model-value="field.maxLen ?? 0"
@@ -177,8 +177,8 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       class="grid grid-cols-2 gap-3"
     >
       <UFormField
-        label="Corpo (pt)"
-        help="0 = automatico"
+        :label="t('field.corpo_pt')"
+        :help="t('field.0_automatico')"
       >
         <UInputNumber
           :model-value="field.fontSize"
@@ -188,13 +188,13 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
           @update:model-value="update({ fontSize: Number($event ?? 0) })"
         />
       </UFormField>
-      <UFormField label="Allineamento">
+      <UFormField :label="t('field.allineamento')">
         <UFieldGroup>
           <UButton
             v-for="(a, i) in ['left', 'center', 'right']"
             :key="a"
             :icon="`i-lucide-align-${a}`"
-            :aria-label="['Sinistra', 'Centro', 'Destra'][i]"
+            :aria-label="[t('field.align_left'), t('field.align_center'), t('field.align_right')][i]"
             color="neutral"
             :variant="field.quadding === i ? 'soft' : 'outline'"
             :aria-pressed="field.quadding === i"
@@ -207,17 +207,17 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
     <div class="flex flex-col gap-2">
       <USwitch
         :model-value="field.required"
-        label="Obbligatorio"
+        :label="t('field.obbligatorio')"
         @update:model-value="update({ required: !!$event })"
       />
       <USwitch
         :model-value="field.readOnly"
-        label="Sola lettura"
+        :label="t('field.sola_lettura')"
         @update:model-value="update({ readOnly: !!$event })"
       />
     </div>
 
-    <UFormField label="Suggerimento">
+    <UFormField :label="t('field.suggerimento')">
       <UInput
         :model-value="field.tooltip ?? ''"
         class="w-full"
@@ -229,18 +229,18 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       v-if="hasBorderBg"
       class="grid grid-cols-2 gap-3"
     >
-      <UFormField label="Bordo">
+      <UFormField :label="t('field.bordo')">
         <div class="flex items-center gap-2">
           <input
             type="color"
             class="h-7 w-9 cursor-pointer rounded-sm border border-default bg-transparent p-0.5"
             :class="field.border ? '' : 'opacity-30'"
             :value="hex(field.border)"
-            aria-label="Colore del bordo"
+            :aria-label="t('field.colore_del_bordo')"
             @input="update({ border: fromHex(($event.target as HTMLInputElement).value) })"
           >
           <UButton
-            label="Nessuno"
+            :label="t('field.nessuno')"
             color="neutral"
             variant="link"
             size="xs"
@@ -249,18 +249,18 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
           />
         </div>
       </UFormField>
-      <UFormField label="Sfondo">
+      <UFormField :label="t('field.sfondo')">
         <div class="flex items-center gap-2">
           <input
             type="color"
             class="h-7 w-9 cursor-pointer rounded-sm border border-default bg-transparent p-0.5"
             :class="field.background ? '' : 'opacity-30'"
             :value="hex(field.background)"
-            aria-label="Colore dello sfondo"
+            :aria-label="t('field.colore_dello_sfondo')"
             @input="update({ background: fromHex(($event.target as HTMLInputElement).value) })"
           >
           <UButton
-            label="Nessuno"
+            :label="t('field.nessuno')"
             color="neutral"
             variant="link"
             size="xs"
@@ -277,10 +277,10 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
         v-model="widgetIndex"
         :items="widgetItems"
         class="w-full"
-        aria-label="Area del campo"
+        :aria-label="t('field.area_del_campo')"
       />
       <div class="grid grid-cols-2 gap-3">
-        <UFormField label="X">
+        <UFormField :label="t('field.x')">
           <UInputNumber
             :model-value="Math.round(widget.rect[0] * 10) / 10"
             :format-options="{ maximumFractionDigits: 1 }"
@@ -288,7 +288,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
             @update:model-value="setRect(0, $event)"
           />
         </UFormField>
-        <UFormField label="Y">
+        <UFormField :label="t('field.y')">
           <UInputNumber
             :model-value="Math.round(widget.rect[1] * 10) / 10"
             :format-options="{ maximumFractionDigits: 1 }"
@@ -296,7 +296,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
             @update:model-value="setRect(1, $event)"
           />
         </UFormField>
-        <UFormField label="Larghezza">
+        <UFormField :label="t('field.larghezza')">
           <UInputNumber
             :model-value="Math.round(rectWidth(widget.rect) * 10) / 10"
             :min="4"
@@ -305,7 +305,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
             @update:model-value="setRect('w', $event)"
           />
         </UFormField>
-        <UFormField label="Altezza">
+        <UFormField :label="t('field.altezza')">
           <UInputNumber
             :model-value="Math.round(rectHeight(widget.rect) * 10) / 10"
             :min="4"
@@ -316,7 +316,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
         </UFormField>
       </div>
       <p class="text-xs text-muted">
-        Punti PDF, origine in basso a sinistra.
+        {{ t('field.punti_pdf_origine_in_basso_a_sinistra') }}
       </p>
     </div>
 
@@ -324,21 +324,21 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
       <UButton
         v-if="field.kind === 'radio'"
         icon="i-lucide-plus"
-        label="Aggiungi scelta"
+        :label="t('field.aggiungi_scelta')"
         color="neutral"
         variant="outline"
         @click="editor.addRadioChoice(field.id, field.widgets.at(-1)!.page, [field.widgets.at(-1)!.rect[0] + 24, field.widgets.at(-1)!.rect[1], field.widgets.at(-1)!.rect[2] + 24, field.widgets.at(-1)!.rect[3]])"
       />
       <UButton
         icon="i-lucide-copy"
-        label="Duplica"
+        :label="t('field.duplica')"
         color="neutral"
         variant="outline"
         @click="editor.duplicateField(field.id)"
       />
       <UButton
         icon="i-lucide-trash-2"
-        label="Elimina"
+        :label="t('field.elimina')"
         color="error"
         variant="outline"
         @click="editor.deleteField(field.id)"

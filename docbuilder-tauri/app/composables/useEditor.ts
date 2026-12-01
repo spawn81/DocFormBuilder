@@ -142,10 +142,10 @@ async function openFromPath(path: string) {
     pdf.value = doc
     pageSizes.value = sizes
     tool.value = 'select'
-    if (d.hasXfa) notify('Modulo con XFA', 'Il modulo contiene dati XFA. All\'esportazione vengono rimossi e resta il modulo AcroForm statico.', 'warning')
+    if (d.hasXfa) notify(t('msg.xfa_title'), t('msg.xfa_text'), 'warning')
     return true
   } catch (e) {
-    notify('Impossibile aprire il file', errorMessage(e), 'error')
+    notify(t('msg.open_failed'), errorMessage(e), 'error')
     return false
   } finally {
     loading.value = false
@@ -160,7 +160,7 @@ async function openDialog() {
 
 async function confirmDiscard() {
   if (!dirty.value) return true
-  return useBackend().confirmDiscard('Ci sono modifiche non salvate. Vuoi continuare e perderle?')
+  return useBackend().confirmDiscard(t('msg.discard'))
 }
 
 async function loadRuns(page: number) {
@@ -172,7 +172,7 @@ async function loadRuns(page: number) {
     runs.value = m
     return r
   } catch (e) {
-    notify('Lettura del testo non riuscita', errorMessage(e), 'error')
+    notify(t('msg.text_failed'), errorMessage(e), 'error')
     return []
   }
 }
@@ -239,8 +239,8 @@ function addField(kind: FieldKind, page: number, rect: Rect) {
   const name = uniqueName(baseNames[kind] ?? 'campo', takenNames())
   const props: FieldPatch = { border: kind === 'checkbox' || kind === 'radio' ? [0, 0, 0] : [0.2, 0.2, 0.2], fontSize: 0 }
   if (kind === 'comb') props.maxLen = 10
-  if (kind === 'combo' || kind === 'list') props.options = [{ value: 'Opzione 1', label: 'Opzione 1' }, { value: 'Opzione 2', label: 'Opzione 2' }]
-  const widgets = [{ page, rect: round2(r), exportValue: kind === 'radio' ? 'Scelta1' : null }]
+  if (kind === 'combo' || kind === 'list') props.options = [1, 2].map(n => ({ value: t('field.default_option', { n }), label: t('field.default_option', { n }) }))
+  const widgets = [{ page, rect: round2(r), exportValue: kind === 'radio' ? t('field.default_choice', { n: 1 }) : null }]
   pushField({ type: 'add', field: { id, name, kind, widgets, props } })
   selectedFieldId.value = id
   return id
@@ -250,7 +250,7 @@ function addRadioChoice(fieldId: string, page: number, rect: Rect) {
   const f = fields.value.get(fieldId)
   if (!f || f.kind !== 'radio') return
   // un nuovo widget richiede di ricreare il gruppo: si elimina e si ricrea con tutte le scelte
-  const widgets = [...f.widgets.map(w => ({ page: w.page, rect: w.rect, exportValue: w.exportValue ?? null })), { page, rect: round2(normalize(rect)), exportValue: `Scelta${f.widgets.length + 1}` }]
+  const widgets = [...f.widgets.map(w => ({ page: w.page, rect: w.rect, exportValue: w.exportValue ?? null })), { page, rect: round2(normalize(rect)), exportValue: t('field.default_choice', { n: f.widgets.length + 1 }) }]
   pushField({ type: 'delete', id: fieldId })
   const props: FieldPatch = { border: f.border ? [...f.border] : [0, 0, 0], value: typeof f.value === 'string' ? f.value : undefined }
   pushField({ type: 'add', field: { id: fieldId, name: f.name, kind: 'radio', widgets, props } })
@@ -338,11 +338,11 @@ async function exportPdf() {
     const r = await backend.exportDocument(exportRequest(), out)
     const fb = r.textResults.filter(t => t.usedFallback).length
     const over = r.textResults.filter(t => t.newWidth > t.oldWidth * 1.02).length
-    const notes = [fb ? `${fb} righe con font sostitutivo` : '', over ? `${over} righe più larghe dell'originale` : ''].filter(Boolean).join(', ')
-    notify('PDF esportato', `${out}${notes ? ` · ${notes}` : ''}`, notes ? 'warning' : 'success')
+    const notes = [fb ? t('msg.fallback_rows', { n: fb }) : '', over ? t('msg.overflow_rows', { n: over }) : ''].filter(Boolean).join(', ')
+    notify(t('msg.exported'), `${out}${notes ? ` · ${notes}` : ''}`, notes ? 'warning' : 'success')
     return true
   } catch (e) {
-    notify('Esportazione non riuscita', errorMessage(e), 'error')
+    notify(t('msg.export_failed'), errorMessage(e), 'error')
     return false
   } finally {
     loading.value = false
@@ -358,9 +358,9 @@ async function saveProject() {
     if (!path) return
     await backend.saveProject(path, { version: 1, sourcePath: d.path, edits: exportRequest() })
     savedCursor.value = cursor.value
-    notify('Progetto salvato', path, 'success')
+    notify(t('msg.project_saved'), path, 'success')
   } catch (e) {
-    notify('Salvataggio non riuscito', errorMessage(e), 'error')
+    notify(t('msg.save_failed'), errorMessage(e), 'error')
   }
 }
 
@@ -381,7 +381,7 @@ async function openProject() {
     savedCursor.value = ops.length
     for (const t of p.edits.textEdits) await loadRuns(t.page)
   } catch (e) {
-    notify('Apertura del progetto non riuscita', errorMessage(e), 'error')
+    notify(t('msg.project_open_failed'), errorMessage(e), 'error')
   }
 }
 

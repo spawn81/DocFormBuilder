@@ -88,10 +88,10 @@ function cancel() {
 function warning(r: TextRun) {
   const c = editor.checks.value.get(`${props.page}:${r.index}`)
   if (!c) return null
-  if (!c.ok) return { level: 'error', text: c.error ?? 'Modifica non applicabile.' }
+  if (!c.ok) return { level: 'error', text: c.error ?? t('textlayer.not_applicable') }
   const parts = []
-  if (c.usedFallback) parts.push('Alcuni caratteri usano un font sostitutivo.')
-  if (c.overflow) parts.push('Il testo è più largo dell\'originale e può sovrapporsi al contenuto vicino.')
+  if (c.usedFallback) parts.push(t('textlayer.warn_fallback'))
+  if (c.overflow) parts.push(t('textlayer.warn_overflow'))
   return parts.length ? { level: 'warning', text: parts.join(' ') } : null
 }
 </script>
@@ -116,7 +116,7 @@ function warning(r: TextRun) {
         class="pointer-events-auto absolute cursor-text rounded-[2px] outline-1 outline-transparent hover:bg-primary/10 hover:outline-primary/60 focus-visible:outline-2 focus-visible:outline-primary"
         :class="isEdited(r) ? 'outline-primary/50' : ''"
         :style="{ left: `${geometry(r).left}px`, top: `${geometry(r).top}px`, width: `${geometry(r).width}px`, height: `${geometry(r).height}px` }"
-        :aria-label="`Modifica il testo: ${editor.effectiveRunText(page, r.index)}`"
+        :aria-label="t('textlayer.edit', { text: editor.effectiveRunText(page, r.index) })"
         @click.stop="open(r)"
       />
     </template>
@@ -144,7 +144,7 @@ function warning(r: TextRun) {
       v-model="draft"
       class="pointer-events-auto absolute z-20 rounded-[2px] bg-white whitespace-pre text-black outline-2 outline-primary"
       :style="{ ...runStyle(editing, draft), width: `${Math.max(geometry(editing).width, draft.length * geometry(editing).px * 0.5) / (geometry(editing).style.narrow ? NARROW : 1)}px` }"
-      aria-label="Testo della riga"
+      :aria-label="t('textlayer.testo_della_riga')"
       @keydown.enter.prevent="commit"
       @keydown.esc.prevent="cancel"
       @blur="commit"

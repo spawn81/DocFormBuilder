@@ -21,7 +21,7 @@ export interface Backend {
 export function errorMessage(e: unknown): string {
   if (typeof e === 'string') return e
   if (e instanceof Error) return e.message
-  return 'Errore sconosciuto.'
+  return t('msg.unknown_error')
 }
 
 function tauriBackend(): Backend {
@@ -33,7 +33,7 @@ function tauriBackend(): Backend {
     native: true,
     async pickPdf() {
       const { open } = await import('@tauri-apps/plugin-dialog')
-      const r = await open({ multiple: false, directory: false, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+      const r = await open({ multiple: false, directory: false, filters: [{ name: t('dialog.pdf'), extensions: ['pdf'] }] })
       return typeof r === 'string' ? r : null
     },
     openDocument: path => call<DocInfo>('open_document', { path }),
@@ -44,16 +44,16 @@ function tauriBackend(): Backend {
     checkTextEdit: (page, run, text) => call<TextCheck>('check_text_edit', { page, run, text }),
     async pickExportPath(defaultName) {
       const { save } = await import('@tauri-apps/plugin-dialog')
-      return save({ defaultPath: defaultName, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
+      return save({ defaultPath: defaultName, filters: [{ name: t('dialog.pdf'), extensions: ['pdf'] }] })
     },
     exportDocument: (request, outPath) => call<ExportInfo>('export_document', { request, outPath }),
     async pickProjectSave(defaultName) {
       const { save } = await import('@tauri-apps/plugin-dialog')
-      return save({ defaultPath: defaultName, filters: [{ name: 'Progetto DocBuilder', extensions: ['dbproj'] }] })
+      return save({ defaultPath: defaultName, filters: [{ name: t('dialog.project'), extensions: ['dbproj'] }] })
     },
     async pickProjectOpen() {
       const { open } = await import('@tauri-apps/plugin-dialog')
-      const r = await open({ multiple: false, directory: false, filters: [{ name: 'Progetto DocBuilder', extensions: ['dbproj'] }] })
+      const r = await open({ multiple: false, directory: false, filters: [{ name: t('dialog.project'), extensions: ['dbproj'] }] })
       return typeof r === 'string' ? r : null
     },
     saveProject: (path, project) => call<null>('save_project', { path, project }),
@@ -66,7 +66,7 @@ function tauriBackend(): Backend {
     },
     async confirmDiscard(message) {
       const { ask } = await import('@tauri-apps/plugin-dialog')
-      return ask(message, { title: 'DocBuilder', kind: 'warning', okLabel: 'Esci senza salvare', cancelLabel: 'Annulla' })
+      return ask(message, { title: t('app.name'), kind: 'warning', okLabel: t('dialog.discard_ok'), cancelLabel: t('dialog.cancel') })
     },
     async onCloseRequested(handler) {
       const { getCurrentWindow } = await import('@tauri-apps/api/window')
@@ -83,7 +83,7 @@ function tauriBackend(): Backend {
 function browserBackend(): Backend {
   let fixture: { info: DocInfo, runs: Record<string, TextRun[]> } | null = null
   const load = async () => (fixture ??= await (await fetch('/dev/fixture.json')).json())
-  const unavailable = () => Promise.reject(new Error('Disponibile solo nell\'app desktop.'))
+  const unavailable = () => Promise.reject(new Error(t('msg.desktop_only')))
   return {
     native: false,
     pickPdf: async () => '/esempio/modulo.pdf',

@@ -19,7 +19,7 @@ watch(currentPage, async (p) => {
   <nav
     ref="rail"
     class="flex h-full w-44 shrink-0 flex-col gap-3 overflow-y-auto border-r border-default bg-muted p-3"
-    aria-label="Pagine"
+    :aria-label="t('rail.pagine')"
   >
     <button
       v-for="p in total"
@@ -42,7 +42,7 @@ watch(currentPage, async (p) => {
         <span
           v-if="editedPages.has(p)"
           class="size-1.5 rounded-full bg-primary"
-          title="Pagina modificata"
+          :title="t('rail.pagina_modificata')"
         />
       </span>
     </button>

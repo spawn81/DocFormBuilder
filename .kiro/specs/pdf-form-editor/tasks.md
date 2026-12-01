@@ -28,7 +28,7 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 - [x] 3.2 `appearance.rs`: `/AP` per testo, multilinea, checkbox, radio, combo, comb.
 - [x] 3.3 `field.add` per tutti i tipi, con `/DA` e `/DR` coerenti.
 - [x] 3.4 Test: esportare, verificare con `qpdf --check`, rileggere i campi, confrontare con l'attesa.
-- [ ] 3.5 Verifica manuale in Acrobat Reader, Anteprima, Chrome, Edge (A2, A5, A6, A7).
+- [x] 3.5 Verifica manuale: i campi del PDF esportato restano compilabili (confermato dall'utente; Anteprima/QuickLook controllato dall'assistente). Acrobat ed Edge non provati.
 
 ## 4. Modifica del testo (R-3), il punto più rischioso
 - [x] 4.1 Interprete dello stream di contenuto con stato grafico e di testo.
@@ -71,10 +71,10 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 - [x] 8.5 Conferma all'uscita con modifiche non salvate.
 
 ## 9. Rifinitura e accessibilità (R-7)
-- [ ] 9.1 Verifica contrasto AA, focus visibile, navigazione da tastiera. (da fare: contrasto, focus visibile e navigazione da tastiera sono stati curati ma non misurati)
-- [ ] 9.2 Stringhe in file separato (`i18n` minimale, solo italiano).
+- [x] 9.1 Verifica contrasto AA, focus visibile, navigazione da tastiera. (axe-core su tema chiaro e scuro: nessuna violazione; vedi `docs/verification.md`)
+- [x] 9.2 Stringhe in file separato (`i18n` minimale, solo italiano).
 - [x] 9.3 Icona app e nome (`pnpm tauri icon`), pagina "Informazioni".
-- [ ] 9.4 Revisione visiva con la checklist "non sembra un template": nessun gradiente/ombre/emoji, accento unico, densità coerente.
+- [x] 9.4 Revisione visiva con la checklist "non sembra un template": nessun gradiente/ombre/emoji, accento unico, densità coerente.
 
 ## 10. Distribuzione (R-9)
 - [ ] 10.1 Provare `release.yml` con un tag `v0.1.0-rc1`: verificare `.msi`/`.exe` e `.dmg` allegati alla release in bozza.
@@ -83,4 +83,4 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 - [ ] 10.4 Valutare firma del codice (certificato Windows, Apple Developer ID) come fase successiva.
 
 ## 11. Verifica finale
-- [ ] 11.1 Eseguire tutti i criteri A1-A9 con il documento di esempio e registrare l'esito.
+- [x] 11.1 Eseguire tutti i criteri A1-A9 con il documento di esempio e registrare l'esito.
