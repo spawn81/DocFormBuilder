@@ -20,10 +20,11 @@ Gli installer dell'ultima versione sono nella pagina [**Releases**](https://gith
 
 I file non sono firmati. Alla prima apertura:
 - **Windows**: SmartScreen mostra "Windows ha protetto il PC". Scegli *Ulteriori informazioni*, poi *Esegui comunque*.
-- **macOS**: l'app è firmata solo in locale, non da uno sviluppatore registrato. Alla prima apertura compare "sviluppatore non identificato":
-  tasto destro sull'app, poi *Apri*, poi *Apri* di nuovo. In alternativa: *Impostazioni di Sistema → Privacy e sicurezza → Apri comunque*.
-  Se macOS dice che l'app è "danneggiata" (succede con le versioni precedenti alla 0.1.2), esegui
-  `xattr -dr com.apple.quarantine /Applications/DocBuilder.app` e riprova.
+- **macOS**: l'app non è notarizzata da Apple, quindi alla prima apertura compare "Apple non è in grado di verificare che DocBuilder non contenga malware".
+  Chiudi la finestra con *Fine*, apri *Impostazioni di Sistema → Privacy e sicurezza*, scorri fino a *Sicurezza* e premi *Apri comunque*
+  (su macOS 14 e precedenti basta anche tasto destro sull'app, poi *Apri*). In alternativa, da Terminale:
+  `xattr -dr com.apple.quarantine /Applications/DocBuilder.app`.
+  Se macOS dice che l'app è "danneggiata", stai usando una versione precedente alla 0.1.2.
 
 ## Uso
 
