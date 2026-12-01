@@ -38,9 +38,10 @@ Il conteggio atteso per A2 è **1250 widget**.
 
 Conseguenza: il font sostitutivo non è un caso raro, serve quasi per ogni modifica che usa lettere o accenti assenti, specialmente nel grassetto.
 
-## Secondo documento: `durp.pdf` (3 pagine, creato con Word)
+## Caratteristiche dei PDF creati con Word
 
-Usato in `tests/durp.rs`. Ha mostrato tre caratteristiche che il primo non aveva.
+Un secondo documento, creato con Word, ha mostrato quattro caratteristiche che il primo non aveva. Il file non è nel repository:
+le stesse situazioni sono riprodotte con un PDF minimo costruito nel test `tests/synthetic.rs`.
 
 | Caratteristica | Effetto | Soluzione |
 |---|---|---|
