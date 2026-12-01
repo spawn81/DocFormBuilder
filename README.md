@@ -98,7 +98,7 @@ docbuilder-tauri/
 Un tag `v*` avvia `.github/workflows/release.yml`, che compila Windows e macOS (Apple Silicon e Intel) e pubblica la release.
 
 ```bash
-git tag v0.1.2 && git push origin v0.1.2
+git tag v0.1.3 && git push origin v0.1.3
 ```
 
 Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json` e in `Cargo.toml`.

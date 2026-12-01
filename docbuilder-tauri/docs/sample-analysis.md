@@ -37,3 +37,14 @@ Il conteggio atteso per A2 è **1250 widget**.
 | C2_n | 1-28 | quasi tutto |
 
 Conseguenza: il font sostitutivo non è un caso raro, serve quasi per ogni modifica che usa lettere o accenti assenti, specialmente nel grassetto.
+
+## Secondo documento: `durp.pdf` (3 pagine, creato con Word)
+
+Usato in `tests/durp.rs`. Ha mostrato tre caratteristiche che il primo non aveva.
+
+| Caratteristica | Effetto | Soluzione |
+|---|---|---|
+| I font TrueType semplici in grassetto (`F1`, `F2`) non hanno `/ToUnicode`, solo `/Encoding /WinAnsiEncoding` | Il testo veniva letto come caratteri sconosciuti (`?`) | La codifica di base e `/Differences` completano la ToUnicode (`src/encoding.rs`). I glifi disponibili si ricavano dalla `cmap` del font incorporato; se manca, dai codici già usati nella pagina. I font composti senza ToUnicode usano la `cmap` del font incorporato. |
+| Ogni pezzo di testo è in un blocco `BT` diverso | Una riga appariva spezzata in più righe | I blocchi diversi si uniscono se distano meno di 1 corpo (3 corpi nello stesso blocco), così le due colonne tedesco/italiano restano separate. |
+| Ogni pezzo di testo è ritagliato (`re W* n`, anche annidato) sul proprio rettangolo | Il testo allungato spariva fuori dal ritaglio | Quando il testo si allunga si allargano tutti i ritagli rettangolari annidati attivi. |
+| Le caselle sono simboli in un font privato (Calibri) | Si univano al testo accanto | I frammenti di soli caratteri di aree private Unicode non sono testo modificabile e non si uniscono. |

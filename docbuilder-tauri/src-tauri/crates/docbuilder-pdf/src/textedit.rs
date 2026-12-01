@@ -66,6 +66,8 @@ pub struct FontInfo {
     pub two_byte: bool,
     pub to_unicode: HashMap<u32, String>,
     pub inverse: HashMap<char, u32>,
+    /// `inverse` va limitato ai codici già usati nella pagina (glifi disponibili sconosciuti)
+    usage_filter: bool,
     widths: HashMap<u32, f64>,
     default_width: f64,
 }
@@ -144,6 +146,114 @@ fn resolve<'a>(doc: &'a Document, o: &'a Object) -> &'a Object {
     }
 }
 
+/// Codifica di un font semplice: codifica di base più `/Differences`.
+fn simple_encoding(doc: &Document, font: &lopdf::Dictionary, subtype: &[u8]) -> HashMap<u32, char> {
+    let default_base: &[u8] = if subtype == b"TrueType" {
+        b"WinAnsiEncoding"
+    } else {
+        b"StandardEncoding"
+    };
+    let mut base: Vec<u8> = default_base.to_vec();
+    let mut diffs: Vec<Object> = vec![];
+    match font.get(b"Encoding").ok().map(|o| resolve(doc, o)) {
+        Some(Object::Name(n)) => base = n.clone(),
+        Some(Object::Dictionary(d)) => {
+            if let Some(Object::Name(n)) = d.get(b"BaseEncoding").ok().map(|o| resolve(doc, o)) {
+                base = n.clone();
+            }
+            if let Some(Object::Array(a)) = d.get(b"Differences").ok().map(|o| resolve(doc, o)) {
+                diffs = a.clone();
+            }
+        }
+        _ => {}
+    }
+    let mut map = HashMap::new();
+    for code in 0x20..=0xFFu32 {
+        if let Some(ch) = crate::encoding::base_char(&base, code) {
+            map.insert(code, ch);
+        }
+    }
+    let mut code = 0u32;
+    for o in &diffs {
+        match o {
+            Object::Integer(i) => code = (*i).max(0) as u32,
+            Object::Name(n) => {
+                if let Some(ch) = crate::encoding::glyph_char(&String::from_utf8_lossy(n)) {
+                    map.insert(code, ch);
+                }
+                code += 1;
+            }
+            _ => {}
+        }
+    }
+    map
+}
+
+/// Dati del font TrueType/OpenType incorporato, se presente.
+fn embedded_font_data(doc: &Document, font: &lopdf::Dictionary) -> Option<Vec<u8>> {
+    let desc = font
+        .get(b"FontDescriptor")
+        .ok()
+        .and_then(|o| dict_of(doc, o))?;
+    let key = [&b"FontFile2"[..], b"FontFile3"]
+        .into_iter()
+        .find(|k| desc.has(k))?;
+    match resolve(doc, desc.get(key).ok()?) {
+        Object::Stream(s) => s.decompressed_content().ok(),
+        _ => None,
+    }
+}
+
+/// Codici di un font semplice il cui glifo esiste nel sottoinsieme incorporato.
+/// `None` se il font non è leggibile o non ha una cmap utilizzabile.
+fn embedded_glyph_codes(
+    doc: &Document,
+    font: &lopdf::Dictionary,
+    enc: &HashMap<u32, char>,
+) -> Option<std::collections::HashSet<u32>> {
+    let data = embedded_font_data(doc, font)?;
+    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+    let mut set = std::collections::HashSet::new();
+    let mut mapped = 0;
+    for (code, ch) in enc {
+        let gid = face
+            .glyph_index(*ch)
+            .or_else(|| face.glyph_index(char::from_u32(0xF000 + code)?));
+        if let Some(gid) = gid {
+            mapped += 1;
+            if ch.is_whitespace() || face.glyph_bounding_box(gid).is_some() {
+                set.insert(*code);
+            }
+        }
+    }
+    (mapped > 0).then_some(set)
+}
+
+/// glyph id -> carattere dalla cmap Unicode del font incorporato.
+fn embedded_gid_unicode(doc: &Document, font: &lopdf::Dictionary) -> Option<HashMap<u32, char>> {
+    let desc_font = font
+        .get(b"DescendantFonts")
+        .ok()
+        .map(|o| resolve(doc, o))
+        .and_then(|o| o.as_array().ok())
+        .and_then(|a| a.first())
+        .and_then(|o| dict_of(doc, o))?;
+    let data = embedded_font_data(doc, desc_font)?;
+    let face = ttf_parser::Face::parse(&data, 0).ok()?;
+    let mut map = HashMap::new();
+    for sub in face.tables().cmap?.subtables {
+        if !sub.is_unicode() {
+            continue;
+        }
+        sub.codepoints(|cp| {
+            if let (Some(ch), Some(g)) = (char::from_u32(cp), sub.glyph_index(cp)) {
+                map.entry(g.0 as u32).or_insert(ch);
+            }
+        });
+    }
+    (!map.is_empty()).then_some(map)
+}
+
 fn load_font(doc: &Document, font: &lopdf::Dictionary) -> FontInfo {
     let subtype = font
         .get(b"Subtype")
@@ -170,6 +280,31 @@ fn load_font(doc: &Document, font: &lopdf::Dictionary) -> FontInfo {
         let mut it = s.chars();
         if let (Some(c), None) = (it.next(), it.next()) {
             info.inverse.entry(c).or_insert(*code);
+        }
+    }
+    let has_to_unicode = !info.to_unicode.is_empty();
+    if !info.two_byte {
+        // Font semplice: i caratteri non coperti dalla ToUnicode vengono dalla codifica
+        let enc = simple_encoding(doc, font, subtype);
+        let available = embedded_glyph_codes(doc, font, &enc);
+        for (code, ch) in &enc {
+            info.to_unicode
+                .entry(*code)
+                .or_insert_with(|| ch.to_string());
+        }
+        if !has_to_unicode {
+            for (code, ch) in &enc {
+                if available.as_ref().is_none_or(|a| a.contains(code)) {
+                    info.inverse.entry(*ch).or_insert(*code);
+                }
+            }
+            info.usage_filter = available.is_none();
+        }
+    } else if !has_to_unicode && let Some(map) = embedded_gid_unicode(doc, font) {
+        // Font composto senza ToUnicode: CID = GID, i caratteri vengono dalla cmap del font incorporato
+        for (gid, ch) in map {
+            info.inverse.entry(ch).or_insert(gid);
+            info.to_unicode.insert(gid, ch.to_string());
         }
     }
     if info.two_byte {
@@ -243,6 +378,8 @@ struct GState {
     tw: f64,
     tz: f64,
     tl: f64,
+    /// ritagli rettangolari attivi (annidati): indice dell'operatore `re`, rettangolo [x, y, w, h] e CTM
+    clips: Vec<(usize, [f64; 4], M)>,
 }
 
 impl Default for GState {
@@ -255,6 +392,7 @@ impl Default for GState {
             tw: 0.0,
             tz: 100.0,
             tl: 0.0,
+            clips: vec![],
         }
     }
 }
@@ -276,6 +414,8 @@ struct Fragment {
     tz: f64,
     tc: f64,
     tw: f64,
+    ctm: M,
+    clips: Vec<(usize, [f64; 4], M)>,
 }
 
 fn show_bytes(ops: &[Object]) -> Vec<u8> {
@@ -354,6 +494,7 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
     let mut bt = 0usize;
     let mut fragments = vec![];
 
+    let mut last_re: Option<(usize, [f64; 4], M)> = None;
     for (i, op) in content.operations.iter().enumerate() {
         let a = nums(&op.operands);
         match op.operator.as_str() {
@@ -364,6 +505,12 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
                 }
             }
             "cm" if a.len() == 6 => gs.ctm = mul([a[0], a[1], a[2], a[3], a[4], a[5]], gs.ctm),
+            "re" if a.len() == 4 => last_re = Some((i, [a[0], a[1], a[2], a[3]], gs.ctm)),
+            "W" | "W*" => {
+                if let Some(c) = last_re {
+                    gs.clips.push(c);
+                }
+            }
             "BT" => {
                 bt += 1;
                 tm = IDENT;
@@ -427,11 +574,31 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
                         tz: gs.tz,
                         tc: gs.tc,
                         tw: gs.tw,
+                        ctm: gs.ctm,
+                        clips: gs.clips.clone(),
                     });
                 }
                 tm = mul(translate(adv, 0.0), tm);
             }
             _ => {}
+        }
+    }
+    let filtered: Vec<Vec<u8>> = fonts
+        .iter()
+        .filter(|(_, f)| f.usage_filter)
+        .map(|(n, _)| n.clone())
+        .collect();
+    for name in filtered {
+        let used: std::collections::HashSet<u32> = {
+            let f = &fonts[&name];
+            fragments
+                .iter()
+                .filter(|fr| fr.font == name)
+                .flat_map(|fr| f.codes(&fr.bytes))
+                .collect()
+        };
+        if let Some(f) = fonts.get_mut(&name) {
+            f.inverse.retain(|_, c| used.contains(c));
         }
     }
     Ok(Analysis {
@@ -462,20 +629,39 @@ pub struct TextRun {
 /// Il testo giustificato produce spazi tra parole di oltre 1,5 corpi.
 const MAX_GAP_EM: f64 = 3.0;
 
+/// Come sopra, ma tra frammenti di blocchi `BT` diversi.
+const MAX_GAP_OTHER_BT_EM: f64 = 1.0;
+
 /// Indici dei frammenti per riga.
+/// Vero se il frammento contiene solo caratteri di aree private Unicode (simboli: caselle, punti elenco).
+/// Non è testo modificabile e non deve unirsi al testo accanto.
+fn is_symbol(an: &Analysis, f: &Fragment) -> bool {
+    let text = an
+        .fonts
+        .get(&f.font)
+        .map(|ft| ft.decode(&f.bytes))
+        .unwrap_or_default();
+    !text.is_empty() && text.chars().all(|c| ('\u{E000}'..='\u{F8FF}').contains(&c))
+}
+
 fn group_runs(an: &Analysis) -> Vec<Vec<usize>> {
     let mut runs: Vec<Vec<usize>> = vec![];
     for (fi, f) in an.fragments.iter().enumerate() {
-        // frammenti vuoti o di soli spazi non aprono una riga da soli
         let joined = match runs.last() {
-            Some(r) => {
+            Some(r) if !is_symbol(an, f) && !is_symbol(an, &an.fragments[*r.last().unwrap()]) => {
                 let p = &an.fragments[*r.last().unwrap()];
-                p.bt == f.bt
-                    && (p.y - f.y).abs() < 0.5
+                // Blocchi BT diversi si uniscono solo se quasi attaccati: altrimenti due colonne
+                // sulla stessa riga diventerebbero una sola riga.
+                let max_gap = if p.bt == f.bt {
+                    MAX_GAP_EM
+                } else {
+                    MAX_GAP_OTHER_BT_EM
+                };
+                (p.y - f.y).abs() < 0.5
                     && (f.x - p.end_x) > -0.5 * f.eff_size
-                    && (f.x - p.end_x) < MAX_GAP_EM * f.eff_size
+                    && (f.x - p.end_x) < max_gap * f.eff_size
             }
-            None => false,
+            _ => false,
         };
         if joined {
             runs.last_mut().unwrap().push(fi)
@@ -521,7 +707,7 @@ pub fn extract_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditE
         .enumerate()
         .filter_map(|(index, r)| {
             let text = run_text(&an, r);
-            if text.trim().is_empty() {
+            if text.trim().is_empty() || r.iter().all(|fi| is_symbol(&an, &an.fragments[*fi])) {
                 return None;
             }
             let first = &an.fragments[r[0]];
@@ -838,6 +1024,7 @@ impl TextEditor {
                 ));
             }
             replacement.insert(f.op_index, ops);
+            widen_clip(f, new_adv, replacement);
             new_total += (new_adv - f.advance) * scale_x(f);
         }
         Ok(ReplaceOutcome {
@@ -854,6 +1041,39 @@ impl TextEditor {
             fb.embed(&mut self.doc).map_err(TextEditError::Pdf)?;
         }
         Ok(self.doc)
+    }
+}
+
+/// Molti PDF (Word) ritagliano ogni pezzo di testo sul rettangolo originale: se il nuovo testo è più
+/// lungo, la parte eccedente sparirebbe. Si allarga quindi il rettangolo di ritaglio.
+fn widen_clip(
+    f: &Fragment,
+    new_adv: f64,
+    replacement: &mut std::collections::HashMap<usize, Vec<Operation>>,
+) {
+    let c = f.ctm;
+    let new_end = f.x + new_adv * scale_x(f);
+    // il ritaglio effettivo è l'intersezione di tutti quelli annidati: vanno allargati tutti
+    for &(re_idx, rect, clip_ctm) in &f.clips {
+        let plain = c[1].abs() < 1e-9 && c[2].abs() < 1e-9 && c[0] > 0.0 && clip_ctm == c;
+        let right = (rect[0] + rect[2]) * c[0] + c[4];
+        if !plain || new_end + 1.0 <= right {
+            continue;
+        }
+        let new_w = (new_end + 2.0 - c[4]) / c[0] - rect[0];
+        let current = replacement
+            .get(&re_idx)
+            .and_then(|v| v.first())
+            .and_then(|op| op.operands.get(2))
+            .and_then(num)
+            .unwrap_or(rect[2]);
+        if new_w > current {
+            let ops = [rect[0], rect[1], new_w, rect[3]]
+                .iter()
+                .map(|v| Object::Real(*v as f32))
+                .collect();
+            replacement.insert(re_idx, vec![Operation::new("re", ops)]);
+        }
     }
 }
 
