@@ -1,12 +1,16 @@
 # DocBuilder
 
+[![Ultima versione](https://img.shields.io/github/v/release/spawn81/DocFormBuilder?label=ultima%20versione&color=3b5d8a)](https://github.com/spawn81/DocFormBuilder/releases/latest)
+[![Scarica](https://img.shields.io/badge/scarica-Windows%20%C2%B7%20macOS-3b5d8a)](https://github.com/spawn81/DocFormBuilder/releases/latest)
+[![CI](https://github.com/spawn81/DocFormBuilder/actions/workflows/ci.yml/badge.svg)](https://github.com/spawn81/DocFormBuilder/actions/workflows/ci.yml)
+
 Editor di moduli PDF per Windows e macOS. Apre un PDF con campi compilabili, ne conserva impaginazione e stili,
 permette di riscrivere il testo, compilare i campi, aggiungerne di nuovi e di esportare un nuovo PDF con i campi ancora compilabili.
 Il file originale non viene mai modificato e nulla lascia il computer.
 
 ## Scaricare
 
-Gli installer sono nella pagina **Releases** del repository.
+Gli installer dell'ultima versione sono nella pagina [**Releases**](https://github.com/spawn81/DocFormBuilder/releases/latest).
 
 | Sistema | File |
 |---|---|
