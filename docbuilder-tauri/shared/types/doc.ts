@@ -170,10 +170,26 @@ export interface HeaderFooter {
   firstNumber: number
 }
 
+/** Pagina del documento finale. Le pagine del file originale hanno come chiave il loro numero. */
+export interface PageSpec {
+  key: number
+  /** pagina originale da cui copiare il contenuto; null per una pagina bianca */
+  source: number | null
+  width: number
+  height: number
+}
+export type PageOp
+  = | { type: 'delete', key: number }
+    | { type: 'duplicate', key: number, newKey: number }
+    /** `to` è l'indice (da 0) nell'elenco dopo lo spostamento */
+    | { type: 'move', key: number, to: number }
+    | { type: 'set', pages: PageSpec[] }
 export interface ExportRequest {
   textEdits: TextEdit[]
   fieldOps: FieldOp[]
   extraPages: PageSize[]
+  /** elenco finale delle pagine; `page` di testi, elementi e campi sono chiavi di questo elenco */
+  pages: PageSpec[]
   items: ContentItem[]
   headerFooter: HeaderFooter | null
 }
@@ -215,6 +231,7 @@ export type HistoryOp
     | { kind: 'item', op: ItemOp }
     | { kind: 'headerFooter', value: HeaderFooter | null }
     | { kind: 'page', size: PageSize }
+    | { kind: 'pages', op: PageOp }
     | { kind: 'field', op: FieldOp }
 
 export type ItemOp

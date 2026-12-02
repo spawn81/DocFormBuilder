@@ -40,19 +40,33 @@ pub fn append_page(doc: &mut Document, w: f64, h: f64) -> Result<ObjectId, lopdf
         "Type" => "Page", "Parent" => pages_id, "MediaBox" => media_box(w, h),
         "Resources" => Dictionary::new(), "Contents" => content,
     });
+    push_kid(doc, pages_id, page)?;
+    Ok(page)
+}
+
+/// Aggiunge `page` in fondo ai figli del nodo `pages_id` (anche se `Kids` è un riferimento) e aggiorna `Count`.
+pub fn push_kid(
+    doc: &mut Document,
+    pages_id: ObjectId,
+    page: ObjectId,
+) -> Result<(), lopdf::Error> {
+    let cur = doc.get_dictionary(pages_id)?.get(b"Kids")?.clone();
+    let mut kids = match cur {
+        Object::Array(a) => a,
+        Object::Reference(r) => doc.get_object(r)?.as_array()?.clone(),
+        _ => vec![],
+    };
+    kids.push(page.into());
     let pages = doc.get_dictionary_mut(pages_id)?;
-    if let Ok(Object::Array(kids)) = pages.get_mut(b"Kids") {
-        kids.push(page.into());
-    }
+    pages.set("Kids", Object::Array(kids));
     let count = pages
         .get(b"Count")
         .ok()
         .and_then(|c| c.as_i64().ok())
         .unwrap_or(0);
     pages.set("Count", count + 1);
-    Ok(page)
+    Ok(())
 }
-
 /// Dimensioni (larghezza, altezza) della pagina dal suo `/MediaBox`, anche ereditato.
 pub fn page_size(doc: &Document, page: ObjectId) -> (f64, f64) {
     let mut cur = Some(page);

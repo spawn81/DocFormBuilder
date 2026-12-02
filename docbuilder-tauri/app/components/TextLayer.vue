@@ -4,13 +4,15 @@ import { fontStyleOf } from '~/utils/geometry'
 
 const props = defineProps<{ page: number, scale: number, pageHeight: number }>()
 const editor = useEditor()
+/** posizione sullo schermo → chiave stabile della pagina, usata nei dati */
+const key = computed(() => editor.keyAt(props.page))
 const { tool, selectedRun, editingRun } = editor
 
-const runs = computed(() => editor.runs.value.get(props.page) ?? [])
-const hasEdits = computed(() => [...editor.textEdits.value.values()].some(e => e.page === props.page))
+const runs = computed(() => editor.runs.value.get(key.value) ?? [])
+const hasEdits = computed(() => [...editor.textEdits.value.values()].some(e => e.page === key.value))
 
 watch(() => [tool.value, hasEdits.value], () => {
-  if (tool.value === 'text' || hasEdits.value) editor.loadRuns(props.page)
+  if (tool.value === 'text' || hasEdits.value) editor.loadRuns(key.value)
 }, { immediate: true })
 
 const NARROW = 0.82
@@ -50,19 +52,19 @@ function runStyle(r: TextRun, text: string) {
 
 const edited = computed(() => runs.value.filter(r => isEdited(r)))
 const isEdited = (r: TextRun) => {
-  const e = editor.textEdits.value.get(`${props.page}:${r.index}`)
+  const e = editor.textEdits.value.get(`${key.value}:${r.index}`)
   return !!e && e.text !== r.text
 }
 
 const warned = computed(() => edited.value.filter(r => warning(r)))
 
-const editing = computed(() => (editingRun.value && editingRun.value.page === props.page ? runs.value.find(r => r.index === editingRun.value!.run) ?? null : null))
+const editing = computed(() => (editingRun.value && editingRun.value.page === key.value ? runs.value.find(r => r.index === editingRun.value!.run) ?? null : null))
 const draft = ref('')
 const input = ref<HTMLInputElement | null>(null)
 
 watch(editing, async (r) => {
   if (!r) return
-  draft.value = editor.effectiveRunText(props.page, r.index)
+  draft.value = editor.effectiveRunText(key.value, r.index)
   await nextTick()
   input.value?.focus()
   input.value?.select()
@@ -72,14 +74,14 @@ function open(r: TextRun) {
   if (tool.value !== 'text') return
   editor.selectedFieldId.value = null
   editor.selectedItemId.value = null
-  selectedRun.value = { page: props.page, run: r.index }
-  editingRun.value = { page: props.page, run: r.index }
+  selectedRun.value = { page: key.value, run: r.index }
+  editingRun.value = { page: key.value, run: r.index }
 }
 
 function commit() {
   const r = editing.value
   if (!r) return
-  if (draft.value !== editor.effectiveRunText(props.page, r.index)) editor.setRunText(props.page, r.index, draft.value)
+  if (draft.value !== editor.effectiveRunText(key.value, r.index)) editor.setRunText(key.value, r.index, draft.value)
   editingRun.value = null
 }
 
@@ -89,16 +91,16 @@ function cancel() {
 
 function select(r: TextRun) {
   editor.selectedFieldId.value = null
-  selectedRun.value = { page: props.page, run: r.index }
+  selectedRun.value = { page: key.value, run: r.index }
 }
 
 function warning(r: TextRun) {
-  const c = editor.checks.value.get(`${props.page}:${r.index}`)
+  const c = editor.checks.value.get(`${key.value}:${r.index}`)
   if (!c) return null
   if (!c.ok) return { level: 'error', text: c.error ?? t('textlayer.not_applicable') }
   const parts = []
   if (c.usedFallback) parts.push(t('textlayer.warn_fallback'))
-  const a = editor.activeCollisions(props.page, r.index)
+  const a = editor.activeCollisions(key.value, r.index)
   if (a?.items.length && !a.resolved) parts.push(t('run.collision_title'))
   return parts.length ? { level: 'warning', text: parts.join(' ') } : null
 }
@@ -114,7 +116,7 @@ function warning(r: TextRun) {
         class="pointer-events-auto absolute cursor-text rounded-[2px] outline-1 outline-transparent hover:bg-primary/10 hover:outline-primary/60 focus-visible:outline-2 focus-visible:outline-primary"
         :class="isEdited(r) ? 'outline-primary/50' : ''"
         :style="{ left: `${geometry(r).left}px`, top: `${geometry(r).top}px`, width: `${geometry(r).width}px`, height: `${geometry(r).height}px` }"
-        :aria-label="t('textlayer.edit', { text: editor.effectiveRunText(page, r.index) })"
+        :aria-label="t('textlayer.edit', { text: editor.effectiveRunText(key, r.index) })"
         @click.stop="open(r)"
       />
     </template>

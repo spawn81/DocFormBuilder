@@ -24,7 +24,7 @@ onMounted(() => {
 })
 onBeforeUnmount(() => observer?.disconnect())
 
-watch([visible, () => editor.pdf.value], async () => {
+watch([visible, () => editor.pdf.value, () => props.page], async () => {
   const pdf = editor.pdf.value
   const el = canvas.value
   if (!visible.value || !pdf || !el || props.page > pdf.numPages) return

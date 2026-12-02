@@ -1,8 +1,8 @@
 //! Applicazione delle operazioni sui campi ed esportazione del documento.
 use crate::acroform::*;
 use crate::appearance::{Look, MarkStyle, TextSpec, button_stream, text_stream};
-use crate::create::append_page;
 use crate::items::{ContentItem, HeaderFooter};
+use crate::pages::{self, PageSpec};
 use crate::textedit::{Edit, ReplaceOutcome, TextEditError, TextEditor};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictionary};
 use serde::{Deserialize, Serialize};
@@ -86,6 +86,9 @@ pub struct ExportRequest {
     pub field_ops: Vec<FieldOp>,
     /// pagine bianche aggiunte in fondo
     pub extra_pages: Vec<PageSize>,
+    /// elenco finale delle pagine, nell'ordine in cui compaiono; se è vuoto valgono tutte le originali più `extra_pages`.
+    /// Le pagine delle altre voci (`page` di testo, elementi e campi) sono chiavi di questo elenco.
+    pub pages: Vec<PageSpec>,
     /// testo libero, linee e rettangoli (stato finale)
     pub items: Vec<ContentItem>,
     pub header_footer: Option<HeaderFooter>,
@@ -103,6 +106,8 @@ pub enum ExportError {
     Text(#[from] TextEditError),
     #[error(transparent)]
     Form(#[from] FormError),
+    #[error("{0}")]
+    Pages(String),
 }
 
 /// Rimuove XFA, applica le modifiche di testo e poi quelle sui campi.
@@ -118,15 +123,36 @@ pub fn export_with_report(
     strip_xfa(&mut doc)?;
     let mut report = vec![];
     let hf = req.header_footer.as_ref().filter(|h| !h.is_empty());
-    if !req.text_edits.is_empty()
-        || !req.items.is_empty()
-        || !req.extra_pages.is_empty()
-        || hf.is_some()
-    {
-        let mut ed = TextEditor::new(doc);
-        for p in &req.extra_pages {
-            append_page(ed.document_mut(), p.width, p.height).map_err(TextEditError::from)?;
+    let specs = page_specs(&doc, req);
+    let mut plan = pages::prepare(&mut doc, &specs).map_err(ExportError::Pages)?;
+    // le chiavi di pagina della richiesta diventano posizioni nel documento di lavoro
+    let mut req = req.clone();
+    for op in &mut req.field_ops {
+        if let FieldOp::Add { field } = op {
+            for w in &mut field.widgets {
+                w.page = match plan.position(w.page) {
+                    Some(p) => p,
+                    None => plan.scratch(&mut doc, w.page).map_err(ExportError::Pages)?,
+                };
+            }
         }
+    }
+    req.text_edits.retain_mut(|e| match plan.position(e.page) {
+        Some(p) => {
+            e.page = p;
+            true
+        }
+        None => false,
+    });
+    req.items.retain_mut(|i| match plan.position(i.page()) {
+        Some(p) => {
+            i.set_page(p);
+            true
+        }
+        None => false,
+    });
+    if !req.text_edits.is_empty() || !req.items.is_empty() || hf.is_some() {
+        let mut ed = TextEditor::new(doc);
         if !req.text_edits.is_empty() {
             report = ed.apply(&req.text_edits)?;
         }
@@ -134,7 +160,7 @@ pub fn export_with_report(
             ed.draw_item(item)?;
         }
         if let Some(hf) = hf {
-            ed.draw_header_footer(hf)?;
+            ed.draw_header_footer_on(hf, plan.order())?;
         }
         doc = ed.finish()?;
     }
@@ -143,10 +169,31 @@ pub fn export_with_report(
         fe.apply(op)?;
     }
     let mut doc = fe.into_doc();
+    pages::finalize(&mut doc, &plan).map_err(ExportError::Pages)?;
     doc.prune_objects();
     Ok((doc, report))
 }
 
+/// Elenco delle pagine finali: quello della richiesta, oppure le originali seguite dalle pagine bianche aggiunte.
+fn page_specs(doc: &Document, req: &ExportRequest) -> Vec<PageSpec> {
+    if !req.pages.is_empty() {
+        return req.pages.clone();
+    }
+    let n = doc.get_pages().len() as u32;
+    let originals = (1..=n).map(|k| PageSpec {
+        key: k,
+        source: Some(k),
+        width: 0.0,
+        height: 0.0,
+    });
+    let blanks = req.extra_pages.iter().enumerate().map(|(i, p)| PageSpec {
+        key: n + 1 + i as u32,
+        source: None,
+        width: p.width,
+        height: p.height,
+    });
+    originals.chain(blanks).collect()
+}
 /// Rimuove `/XFA` dall'AcroForm. Restituisce true se era presente.
 pub fn strip_xfa(doc: &mut Document) -> Result<bool, FormError> {
     let Some(id) = acroform_id(doc, false)? else {
@@ -186,7 +233,7 @@ fn catalog_id(doc: &Document) -> Result<ObjectId, FormError> {
 }
 
 /// Id dell'oggetto AcroForm; se è inline nel catalogo viene reso indiretto.
-fn acroform_id(doc: &mut Document, create: bool) -> Result<Option<ObjectId>, FormError> {
+pub(crate) fn acroform_id(doc: &mut Document, create: bool) -> Result<Option<ObjectId>, FormError> {
     let cat = catalog_id(doc)?;
     let cur = doc.get_dictionary(cat)?.get(b"AcroForm").ok().cloned();
     match cur {
@@ -206,7 +253,11 @@ fn acroform_id(doc: &mut Document, create: bool) -> Result<Option<ObjectId>, For
 }
 
 /// Restituisce l'array indicato da `key` nel dizionario `owner`, rendendolo indiretto se serve.
-fn array_id(doc: &mut Document, owner: ObjectId, key: &[u8]) -> Result<ObjectId, FormError> {
+pub(crate) fn array_id(
+    doc: &mut Document,
+    owner: ObjectId,
+    key: &[u8],
+) -> Result<ObjectId, FormError> {
     let cur = doc.get_dictionary(owner)?.get(key).ok().cloned();
     match cur {
         Some(Object::Reference(id)) => Ok(id),
@@ -230,7 +281,11 @@ fn array_push(doc: &mut Document, arr: ObjectId, item: ObjectId) -> Result<(), F
     Ok(())
 }
 
-fn array_remove(doc: &mut Document, arr: ObjectId, item: ObjectId) -> Result<(), FormError> {
+pub(crate) fn array_remove(
+    doc: &mut Document,
+    arr: ObjectId,
+    item: ObjectId,
+) -> Result<(), FormError> {
     if let Object::Array(a) = doc.get_object_mut(arr)? {
         a.retain(|o| o.as_reference().map(|r| r != item).unwrap_or(true));
     }

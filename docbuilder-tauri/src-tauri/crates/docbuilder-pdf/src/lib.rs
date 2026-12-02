@@ -8,5 +8,6 @@ pub mod encoding;
 pub mod export;
 pub mod fallback;
 pub mod items;
+pub mod pages;
 pub mod session;
 pub mod textedit;

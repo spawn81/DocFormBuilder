@@ -52,7 +52,7 @@ const r1 = (v: number) => Math.round(v * 10) / 10
         class="size-4"
       />
       <span>{{ t(`tool.${item.type === 'text' ? 'textbox' : item.type}`) }}</span>
-      <span class="ms-auto tabular-nums">{{ t('field.page', { n: item.page }) }}</span>
+      <span class="ms-auto tabular-nums">{{ t('field.page', { n: editor.pageNumber(item.page) }) }}</span>
     </div>
 
     <template v-if="text">

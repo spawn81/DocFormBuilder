@@ -35,7 +35,7 @@ I file non sono firmati. Alla prima apertura:
 | Compila | `F` | Inserisce i valori direttamente nei campi. |
 | Nuovo campo | menu | Trascina sulla pagina: testo, multilinea, caselle, casella di controllo, scelta singola, menu, elenco. |
 | Inserisci | menu | Casella di testo libera, linea, rettangolo (trascina sulla pagina). |
-| Pagina | menu | Aggiungi una pagina in fondo; intestazione e piè di pagina con `{page}`, `{pages}`, `{date}`, `{title}`. |
+| Pagina | menu | Aggiungi una pagina in fondo (eliminare, duplicare e riordinare: menu `…` o trascinamento nelle miniature); intestazione e piè di pagina con `{page}`, `{pages}`, `{date}`, `{title}`. |
 | Nuovo | pulsante | Crea un PDF da zero: formato (A4, A5, A3, Lettera, Legal), orientamento, numero di pagine. |
 
 Scorciatoie: `Ctrl/⌘+Z` annulla, `Ctrl/⌘+Shift+Z` ripristina, `Ctrl/⌘+E` esporta, `Ctrl/⌘+S` salva il progetto (`.dbproj`),
@@ -53,7 +53,7 @@ sovrapporsi al contenuto vicino e viene segnalato.
 
 - Non gestisce PDF protetti da password, firme digitali, scansioni (nessun OCR) né pagine ruotate.
 - La modifica del testo è per riga, non per paragrafo, e non riflusso la pagina. Se il testo allungato copre un campo o altro testo, l'app propone di adattarlo (stringe fino al 75% della larghezza e all'80% del corpo) o di spostare i campi.
-- Le pagine si possono aggiungere solo in fondo: eliminare, duplicare e riordinare non è ancora possibile.
+- Una pagina duplicata ha contenuto ed elementi liberi dell'originale, ma non i suoi campi né i collegamenti. Eliminare una pagina elimina anche i suoi campi.
 - Il testo libero usa Liberation Sans e Serif (niente font di sistema).
 - I riquadri disegnati nella pagina si seguono (eliminazione e spostamento del campo) solo se sono rettangoli o percorsi chiusi che racchiudono il campo con un margine fino a 5 punti.
 - Il font sostitutivo di Arial Narrow è Liberation Sans compressa all'82%: molto simile, non identico.

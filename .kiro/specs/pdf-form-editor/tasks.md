@@ -92,6 +92,7 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 - [x] 12.4 Testo più lungo: rileva i campi e il testo coperti (`collisions`), propone Adatta (Tz fino al 75%, corpo fino all'80%), Sposta i campi (restringendoli se serve) o Lascia così.
 - [x] 12.5 PDF da zero: nuovo documento (formato, orientamento, pagine), casella di testo libera, linea, rettangolo, intestazione e piè di pagina con segnaposto, aggiunta di pagine in fondo.
 - [x] 12.6 Progetti `.dbproj` con elementi, intestazione, pagine e documento vuoto.
-- [ ] 12.7 Eliminare, duplicare e riordinare le pagine (richiede un identificativo stabile per pagina: oggi le operazioni usano il numero).
+- [x] 12.7 Eliminare, duplicare e riordinare le pagine (menu e trascinamento nelle miniature). Ogni pagina ha una chiave stabile (`PageSpec`, `pages.rs`); la copia ha contenuto ed elementi liberi ma non i campi del modulo.
+- [x] 12.7b Bordi a quattro linee uniti in un rettangolo all'apertura (opzione nel menu Progetto).
 - [ ] 12.8 Font di sistema e Liberation Mono per il testo libero.
 - [ ] 12.9 Pagine ruotate, PDF con password, firme (vedi piano).

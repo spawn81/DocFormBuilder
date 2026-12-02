@@ -24,7 +24,7 @@ const names = computed(() => collisions.value?.items.map(i => (i.kind === 'field
         class="size-4"
       />
       <span>{{ t('run.title') }}</span>
-      <span class="ms-auto tabular-nums">{{ t('run.page', { n: page }) }}</span>
+      <span class="ms-auto tabular-nums">{{ t('run.page', { n: editor.pageNumber(page) }) }}</span>
     </div>
 
     <UFormField :label="t('run.testo_attuale')">

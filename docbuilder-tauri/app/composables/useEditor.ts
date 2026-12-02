@@ -1,8 +1,8 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { ContentItem, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
+import type { ContentItem, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
 import { PX_PER_PT, clampRect, normalize, round2 } from '~/utils/geometry'
 import type { Obstacle } from '~/utils/textFit'
-import { historyFromRequest, reduceExtraPages, reduceFields, reduceHeaderFooter, reduceItems, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
+import { historyFromRequest, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
 import { planShift } from '~/utils/textFit'
 import { loadPdfjs } from '~/utils/pdfjs'
 import { errorMessage, useBackend } from './useBackend'
@@ -48,16 +48,28 @@ watch(mergeBorders, v => localStorage.setItem(MERGE_KEY, v ? '1' : '0'))
 const gridSize = ref(0)
 const pageScaleNow = ref(PX_PER_PT)
 
-const extraPages = computed(() => reduceExtraPages(history.value, cursor.value))
-const pageSizes = computed(() => [...baseSizes.value, ...extraPages.value.map(p => ({ w: p.width, h: p.height }))])
-const pageCount = computed(() => baseSizes.value.length + extraPages.value.length)
+const pageState = computed(() => reducePageState(history.value, cursor.value, baseSizes.value))
+const pageList = computed(() => pageState.value.pages)
+const pageSizes = computed(() => pageList.value.map(p => ({ w: p.width, h: p.height })))
+const pageCount = computed(() => pageList.value.length)
+const posByKey = computed(() => new Map(pageList.value.map((p, i) => [p.key, i + 1])))
+/** Chiave stabile della pagina in questa posizione (da 1). */
+const keyAt = (pos: number) => pageList.value[pos - 1]?.key ?? pos
+/** Posizione (da 1) della pagina con questa chiave, o null se è stata eliminata. */
+const posOf = (key: number) => posByKey.value.get(key) ?? null
+/** Numero da mostrare per una chiave di pagina. */
+const pageNumber = (key: number) => posByKey.value.get(key) ?? 0
+const specOf = (key: number) => pageList.value.find(p => p.key === key)
 const items = computed(() => reduceItems(history.value, cursor.value))
 const headerFooter = computed(() => reduceHeaderFooter(history.value, cursor.value))
 const selectedItemId = ref<string | null>(null)
 const selectedItem = computed(() => items.value.find(i => i.id === selectedItemId.value) ?? null)
 const itemsByPage = computed(() => {
   const m = new Map<number, ContentItem[]>()
-  for (const i of items.value) m.set(i.page, [...(m.get(i.page) ?? []), i])
+  for (const i of items.value) {
+    const pos = posByKey.value.get(i.page)
+    if (pos) m.set(pos, [...(m.get(pos) ?? []), i])
+  }
   return m
 })
 const fields = computed(() => (info.value ? reduceFields(info.value.fields, history.value, cursor.value) : new Map<string, Field>()))
@@ -70,9 +82,11 @@ const widgetsByPage = computed(() => {
   const m = new Map<number, PlacedWidget[]>()
   for (const field of fields.value.values()) {
     field.widgets.forEach((w, widgetIndex) => {
-      const list = m.get(w.page) ?? []
+      const pos = posByKey.value.get(w.page)
+      if (!pos) return
+      const list = m.get(pos) ?? []
       list.push({ field, widgetIndex })
-      m.set(w.page, list)
+      m.set(pos, list)
     })
   }
   return m
@@ -135,7 +149,12 @@ function redo() {
 
 function revalidateSelection() {
   if (selectedFieldId.value && !fields.value.has(selectedFieldId.value)) selectedFieldId.value = null
-  if (selectedItemId.value && !items.value.some(i => i.id === selectedItemId.value)) selectedItemId.value = null
+  if (selectedItemId.value && !items.value.some(i => i.id === selectedItemId.value && posByKey.value.has(i.page))) selectedItemId.value = null
+  const f = selectedFieldId.value ? fields.value.get(selectedFieldId.value) : null
+  if (f && !f.widgets.some(w => posByKey.value.has(w.page))) selectedFieldId.value = null
+  if (selectedRun.value && !posByKey.value.has(selectedRun.value.page)) selectedRun.value = null
+  editingRun.value = null
+  currentPage.value = Math.min(currentPage.value, pageCount.value || 1)
 }
 
 // ---- anteprima fedele: il PDF reale con le modifiche, generato dal motore
@@ -244,7 +263,9 @@ async function confirmDiscard() {
 async function loadRuns(page: number) {
   if (runs.value.has(page)) return runs.value.get(page)!
   try {
-    const r = await useBackend().textRuns(page)
+    const source = specOf(page)?.source ?? null
+    // una pagina bianca non ha testo da modificare
+    const r = source === null ? [] : await useBackend().textRuns(source)
     const m = new Map(runs.value)
     m.set(page, r)
     runs.value = m
@@ -277,7 +298,7 @@ function scheduleCheck(page: number, run: number, text: string, original?: strin
   }
   checkTimers.set(key, setTimeout(async () => {
     try {
-      const c = await useBackend().checkTextEdit({ page, run, text, fitTo })
+      const c = await useBackend().checkTextEdit({ page: specOf(page)?.source ?? page, run, text, fitTo })
       const m = new Map(checks.value)
       m.set(key, c)
       checks.value = m
@@ -310,8 +331,10 @@ function takenNames() {
   return [...fields.value.values()].map(f => f.name)
 }
 
-function addField(kind: FieldKind, page: number, rect: Rect) {
-  const size = pageSizes.value[page - 1]
+/** `position`: posizione (da 1) della pagina sullo schermo; nei dati si usa la chiave. */
+function addField(kind: FieldKind, position: number, rect: Rect) {
+  const page = keyAt(position)
+  const size = pageSizes.value[position - 1]
   const r = size ? clampRect(normalize(rect), size.w, size.h) : normalize(rect)
   const id = newId()
   const name = uniqueName(baseNames[kind] ?? 'campo', takenNames())
@@ -343,7 +366,7 @@ function activeCollisions(page: number, run: number) {
   const items = c.collisions.flatMap((col) => {
     if (col.kind !== 'field') return [col]
     const w = col.id ? fields.value.get(col.id)?.widgets[col.widget ?? 0] : undefined
-    return w && w.rect[0] < end - 0.5 && w.rect[0] >= c.x + c.oldWidth - 2 ? [{ ...col, rect: w.rect }] : []
+    return w && w.page === page && w.rect[0] < end - 0.5 && w.rect[0] >= c.x + c.oldWidth - 2 ? [{ ...col, rect: w.rect }] : []
   })
   const left = items.length ? Math.min(...items.map(i => i.rect[0])) : null
   const available = left === null ? null : Math.max(0, left - 2 - c.x)
@@ -364,7 +387,8 @@ function unfitRun(page: number, run: number) {
 /** Sposta a destra (restringendoli se serve) i campi coperti dal testo. Restituisce false se non c'è spazio. */
 function shiftFieldsForRun(page: number, run: number) {
   const a = activeCollisions(page, run)
-  const size = pageSizes.value[page - 1]
+  const spec = specOf(page)
+  const size = spec ? { w: spec.width, h: spec.height } : undefined
   if (!a || !size) return false
   const targets = a.items.filter(i => i.kind === 'field' && i.id)
   // ostacoli oltre il campo: altro testo della pagina e gli altri campi
@@ -401,16 +425,16 @@ function addItem(item: ContentItem) {
   selectedRun.value = null
 }
 
-function addTextBox(page: number, rect: Rect) {
-  addItem({ type: 'text', id: newItemId(), page, rect: round2(normalize(rect)), text: t('item.default_text'), family: 'sans', bold: false, italic: false, size: 12, color: [0, 0, 0], align: 0 })
+function addTextBox(position: number, rect: Rect) {
+  addItem({ type: 'text', id: newItemId(), page: keyAt(position), rect: round2(normalize(rect)), text: t('item.default_text'), family: 'sans', bold: false, italic: false, size: 12, color: [0, 0, 0], align: 0 })
 }
 
-function addLine(page: number, x1: number, y1: number, x2: number, y2: number) {
-  addItem({ type: 'line', id: newItemId(), page, x1, y1, x2, y2, width: 1, color: [0, 0, 0], dashed: false })
+function addLine(position: number, x1: number, y1: number, x2: number, y2: number) {
+  addItem({ type: 'line', id: newItemId(), page: keyAt(position), x1, y1, x2, y2, width: 1, color: [0, 0, 0], dashed: false })
 }
 
-function addRect(page: number, rect: Rect) {
-  addItem({ type: 'rect', id: newItemId(), page, rect: round2(normalize(rect)), width: 1, stroke: [0, 0, 0], fill: null })
+function addRect(position: number, rect: Rect) {
+  addItem({ type: 'rect', id: newItemId(), page: keyAt(position), rect: round2(normalize(rect)), width: 1, stroke: [0, 0, 0], fill: null })
 }
 
 function updateItem(id: string, patch: Partial<ContentItem>) {
@@ -427,7 +451,7 @@ function selectItem(id: string | null) {
   if (id) {
     selectedFieldId.value = null
     selectedRun.value = null
-    const page = items.value.find(i => i.id === id)?.page
+    const page = posOf(items.value.find(i => i.id === id)?.page ?? 0)
     if (page && page !== currentPage.value) goToPage(page)
   }
 }
@@ -444,12 +468,42 @@ function addPage(size?: PageSize) {
   goToPage(pageCount.value)
 }
 
+function pushPageOp(op: PageOp) {
+  push({ kind: 'pages', op })
+  // la vista mostra il PDF dell'anteprima: va rigenerato subito, altrimenti le pagine sarebbero in un ordine sbagliato
+  clearTimeout(previewTimer)
+  void refreshPreview()
+}
+
+/** Elimina la pagina in questa posizione (da 1), con i suoi campi ed elementi. Si può annullare. */
+function deletePage(position: number) {
+  if (pageCount.value <= 1 || position < 1 || position > pageCount.value) return
+  pushPageOp({ type: 'delete', key: keyAt(position) })
+  revalidateSelection()
+  goToPage(Math.min(position, pageCount.value))
+}
+
+/** Copia la pagina subito dopo l'originale. La copia ha contenuto ed elementi liberi, ma non i campi del modulo. */
+function duplicatePage(position: number) {
+  if (position < 1 || position > pageCount.value) return
+  pushPageOp({ type: 'duplicate', key: keyAt(position), newKey: pageState.value.nextKey })
+  goToPage(position + 1)
+}
+
+/** Sposta la pagina dalla posizione `from` alla posizione `to` (da 1). */
+function movePage(from: number, to: number) {
+  if (from === to || from < 1 || to < 1 || from > pageCount.value || to > pageCount.value) return
+  pushPageOp({ type: 'move', key: keyAt(from), to: to - 1 })
+  goToPage(to)
+}
+
 function copyField(id: string | null = selectedFieldId.value) {
   const f = id ? fields.value.get(id) : null
   if (f) clipboard.value = structuredClone(f)
 }
 
-function pasteField(page: number = currentPage.value, offset = 12) {
+/** `page`: chiave della pagina (di default quella visibile). */
+function pasteField(page: number = keyAt(currentPage.value), offset = 12) {
   const src = clipboard.value
   if (!src) return null
   const id = newId()
@@ -480,7 +534,7 @@ function duplicateField(id: string | null = selectedFieldId.value) {
   if (!id) return
   copyField(id)
   const f = fields.value.get(id)
-  return pasteField(f?.widgets[0]?.page ?? currentPage.value)
+  return pasteField(f?.widgets[0]?.page)
 }
 
 // ---- navigazione
@@ -497,8 +551,8 @@ function selectField(id: string | null) {
     selectedItemId.value = null
   }
   const f = id ? fields.value.get(id) : null
-  const w = f?.widgets[0]
-  if (w && w.page !== currentPage.value) goToPage(w.page)
+  const pos = posOf(f?.widgets[0]?.page ?? 0)
+  if (pos && pos !== currentPage.value) goToPage(pos)
 }
 
 function setZoom(z: number) {
@@ -515,7 +569,7 @@ const scale = (containerWidth: number, containerHeight: number, page = 1) => {
 }
 
 // ---- esportazione e progetto
-const exportRequest = () => toExportRequest(history.value, cursor.value, originalRunText)
+const exportRequest = () => toExportRequest(history.value, cursor.value, baseSizes.value, originalRunText)
 
 async function exportPdf() {
   const d = info.value
@@ -581,11 +635,11 @@ export function useEditor() {
   toast ??= useToast()
   return {
     // stato
-    info, pdf, dialogs, pageSizes, pageCount, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
+    info, pdf, dialogs, pageSizes, pageCount, pageList, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
     showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
-    openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
+    keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
     activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames

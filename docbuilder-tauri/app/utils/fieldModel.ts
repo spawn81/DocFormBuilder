@@ -1,6 +1,6 @@
 import type { MessageKey } from '~/locales/it'
 import { t } from '~/utils/i18n'
-import type { ContentItem, ExportRequest, Field, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, NewField, PageSize, Rect, Rgb, TextEdit } from '#shared/types/doc'
+import type { ContentItem, ExportRequest, Field, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, NewField, PageSpec, Rect, Rgb, TextEdit } from '#shared/types/doc'
 
 const rgb = (a: number[] | undefined): Rgb | null => (a && a.length >= 3 ? [a[0]!, a[1]!, a[2]!] : a && a.length === 1 ? [a[0]!, a[0]!, a[0]!] : null)
 
@@ -87,6 +87,11 @@ export function reduceTextEdits(history: HistoryOp[], count: number): Map<string
 export function reduceItems(history: HistoryOp[], count: number): ContentItem[] {
   const m = new Map<string, ContentItem>()
   for (const h of history.slice(0, count)) {
+    if (h.kind === 'pages' && h.op.type === 'duplicate') {
+      // la copia di una pagina porta con sé una copia dei suoi elementi
+      const { key, newKey } = h.op
+      for (const i of [...m.values()]) if (i.page === key) m.set(`${i.id}@${newKey}`, { ...structuredClone(i), id: `${i.id}@${newKey}`, page: newKey })
+    }
     if (h.kind !== 'item') continue
     const op = h.op
     if (op.type === 'add') m.set(op.item.id, structuredClone(op.item))
@@ -98,26 +103,54 @@ export function reduceItems(history: HistoryOp[], count: number): ContentItem[] 
   }
   return [...m.values()]
 }
-
 export function reduceHeaderFooter(history: HistoryOp[], count: number): HeaderFooter | null {
   let value: HeaderFooter | null = null
   for (const h of history.slice(0, count)) if (h.kind === 'headerFooter') value = h.value
   return value
 }
 
-export function reduceExtraPages(history: HistoryOp[], count: number): PageSize[] {
-  return history.slice(0, count).flatMap(h => (h.kind === 'page' ? [h.size] : []))
+/** Elenco delle pagine dopo le prime `count` voci della cronologia, con la prossima chiave libera. */
+export function reducePageState(history: HistoryOp[], count: number, base: { w: number, h: number }[]): { pages: PageSpec[], nextKey: number } {
+  let pages: PageSpec[] = base.map((s, i) => ({ key: i + 1, source: i + 1, width: s.w, height: s.h }))
+  let maxKey = base.length
+  for (const h of history.slice(0, count)) {
+    if (h.kind === 'page') {
+      pages.push({ key: ++maxKey, source: null, width: h.size.width, height: h.size.height })
+    } else if (h.kind === 'pages') {
+      const op = h.op
+      const idx = op.type === 'set' ? -1 : pages.findIndex(p => p.key === op.key)
+      if (op.type === 'set') {
+        pages = op.pages.map(p => ({ ...p }))
+        maxKey = Math.max(maxKey, ...pages.map(p => p.key))
+      } else if (idx < 0) {
+        continue
+      } else if (op.type === 'delete') {
+        if (pages.length > 1) pages.splice(idx, 1)
+      } else if (op.type === 'duplicate') {
+        const src = pages[idx]!
+        pages.splice(idx + 1, 0, { key: op.newKey, source: src.source, width: src.width, height: src.height })
+        maxKey = Math.max(maxKey, op.newKey)
+      } else {
+        const [p] = pages.splice(idx, 1)
+        pages.splice(Math.min(Math.max(0, op.to), pages.length), 0, p!)
+      }
+    }
+  }
+  return { pages, nextKey: maxKey + 1 }
 }
-
+export const reducePages = (history: HistoryOp[], count: number, base: { w: number, h: number }[]) => reducePageState(history, count, base).pages
 /** Richiesta da inviare al motore (anteprima ed esportazione). Le modifiche di testo che tornano all'originale vengono scartate. */
-export function toExportRequest(history: HistoryOp[], count: number, original: (page: number, run: number) => string | undefined): ExportRequest {
-  const textEdits = [...reduceTextEdits(history, count).values()].filter(e => original(e.page, e.run) !== e.text)
+export function toExportRequest(history: HistoryOp[], count: number, base: { w: number, h: number }[], original: (page: number, run: number) => string | undefined): ExportRequest {
+  const pages = reducePages(history, count, base)
+  const keys = new Set(pages.map(p => p.key))
+  const textEdits = [...reduceTextEdits(history, count).values()].filter(e => keys.has(e.page) && original(e.page, e.run) !== e.text)
   const fieldOps = history.slice(0, count).flatMap(h => (h.kind === 'field' ? [h.op] : []))
   return {
     textEdits,
     fieldOps,
-    extraPages: reduceExtraPages(history, count),
-    items: reduceItems(history, count),
+    extraPages: [],
+    pages,
+    items: reduceItems(history, count).filter(i => keys.has(i.page)),
     headerFooter: reduceHeaderFooter(history, count)
   }
 }
@@ -125,7 +158,7 @@ export function toExportRequest(history: HistoryOp[], count: number, original: (
 /** Cronologia equivalente a una richiesta salvata in un progetto. */
 export function historyFromRequest(r: ExportRequest): HistoryOp[] {
   return [
-    ...(r.extraPages ?? []).map(size => ({ kind: 'page', size }) as HistoryOp),
+    ...(r.pages?.length ? [{ kind: 'pages', op: { type: 'set', pages: r.pages } } as HistoryOp] : (r.extraPages ?? []).map(size => ({ kind: 'page', size }) as HistoryOp)),
     ...(r.fieldOps ?? []).map(op => ({ kind: 'field', op }) as HistoryOp),
     ...(r.items ?? []).map(item => ({ kind: 'item', op: { type: 'add', item } }) as HistoryOp),
     ...(r.headerFooter ? [{ kind: 'headerFooter', value: r.headerFooter } as HistoryOp] : []),

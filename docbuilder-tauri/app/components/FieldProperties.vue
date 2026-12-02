@@ -29,7 +29,7 @@ watch(() => props.field.id, () => {
   widgetIndex.value = 0
 })
 const widget = computed(() => props.field.widgets[Math.min(widgetIndex.value, props.field.widgets.length - 1)]!)
-const widgetItems = computed(() => props.field.widgets.map((w: Widget, i: number) => ({ label: `${w.exportValue ?? t('field.area', { n: i + 1 })} (${t('fieldlist.page', { n: w.page })})`, value: i })))
+const widgetItems = computed(() => props.field.widgets.map((w: Widget, i: number) => ({ label: `${w.exportValue ?? t('field.area', { n: i + 1 })} (${t('fieldlist.page', { n: editor.pageNumber(w.page) })})`, value: i })))
 
 function setRect(i: 0 | 1 | 2 | 3 | 'w' | 'h', v: number | null | undefined) {
   if (v === null || v === undefined || Number.isNaN(v)) return
@@ -78,7 +78,7 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
         class="size-4"
       />
       <span>{{ kindLabel(field.kind) }}</span>
-      <span class="ms-auto tabular-nums">{{ t('field.page', { n: field.widgets[0]?.page ?? 0 }) }}</span>
+      <span class="ms-auto tabular-nums">{{ t('field.page', { n: editor.pageNumber(field.widgets[0]?.page ?? 0) }) }}</span>
     </div>
 
     <UFormField

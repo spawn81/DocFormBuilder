@@ -11,7 +11,7 @@ const zoomText = computed(() => (editor.fit.value === 'custom' ? `${editor.zoom.
   <footer class="tabular-nums flex h-7 shrink-0 items-center gap-4 border-t border-default bg-muted px-3 text-xs text-muted">
     <span>{{ t('status.page', { page: editor.currentPage.value, total: editor.pageCount.value }) }}</span>
     <span>{{ zoomText }}</span>
-    <span>{{ t('status.fields', { n: editor.fields.value.size }) }}</span>
+    <span>{{ t('status.fields', { n: [...editor.fields.value.values()].filter(f => f.widgets.some(w => editor.posOf(w.page))).length }) }}</span>
     <span v-if="textCount">{{ textCount === 1 ? t('status.row_changed', { n: textCount }) : t('status.rows_changed', { n: textCount }) }}</span>
     <span
       v-if="editor.previewing.value"

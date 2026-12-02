@@ -71,6 +71,20 @@ pub enum ContentItem {
         fill: Option<Rgb>,
     },
 }
+impl ContentItem {
+    pub fn page(&self) -> u32 {
+        match self {
+            Self::Text { page, .. } | Self::Line { page, .. } | Self::Rect { page, .. } => *page,
+        }
+    }
+    pub fn set_page(&mut self, p: u32) {
+        match self {
+            Self::Text { page, .. } | Self::Line { page, .. } | Self::Rect { page, .. } => {
+                *page = p
+            }
+        }
+    }
+}
 
 /// Testo da riportare in alto/in basso: sinistra, centro, destra.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -402,10 +416,23 @@ impl TextEditor {
 
     /// Aggiunge a ogni pagina l'intestazione e il piè di pagina.
     pub fn draw_header_footer(&mut self, hf: &HeaderFooter) -> Result<(), TextEditError> {
+        let order: Vec<lopdf::ObjectId> = self.doc.get_pages().into_values().collect();
+        self.draw_header_footer_on(hf, &order)
+    }
+    /// Intestazione e piè di pagina sulle pagine `order`, nell'ordine in cui compariranno.
+    pub fn draw_header_footer_on(
+        &mut self,
+        hf: &HeaderFooter,
+        order: &[lopdf::ObjectId],
+    ) -> Result<(), TextEditError> {
         if hf.is_empty() {
             return Ok(());
         }
-        let pages: Vec<(u32, lopdf::ObjectId)> = self.doc.get_pages().into_iter().collect();
+        let pages: Vec<(u32, lopdf::ObjectId)> = order
+            .iter()
+            .enumerate()
+            .map(|(i, id)| (i as u32 + 1, *id))
+            .collect();
         let total = pages.len() as u32;
         let var = variant(&hf.family, false, false);
         for (n, pid) in pages {

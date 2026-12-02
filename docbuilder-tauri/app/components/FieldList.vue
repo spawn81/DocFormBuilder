@@ -6,8 +6,10 @@ const query = ref('')
 
 const rows = computed(() => {
   const q = query.value.trim().toLowerCase()
+  // i campi che stanno solo su pagine eliminate non compaiono
   const all = [...editor.fields.value.values()]
-    .map(f => ({ f, page: f.widgets[0]?.page ?? 0 }))
+    .map(f => ({ f, page: editor.pageNumber(f.widgets.find(w => editor.posOf(w.page))?.page ?? 0) }))
+    .filter(r => r.page > 0)
     .sort((a, b) => a.page - b.page)
   return q ? all.filter(({ f }) => f.name.toLowerCase().includes(q) || kindLabel(f.kind).toLowerCase().includes(q)) : all
 })
