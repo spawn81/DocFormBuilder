@@ -3,8 +3,8 @@ name = "docbuilder"
 version = "0.1.4"
 description = "Editor di moduli PDF"
 authors = ["DocBuilder"]
-license = ""
-repository = ""
+license = "CC-BY-SA-4.0"
+repository = "https://github.com/spawn81/DocFormBuilder"
 edition = "2024"
 rust-version = "1.92"
 

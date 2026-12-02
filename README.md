@@ -2,6 +2,7 @@
 
 [![Ultima versione](https://img.shields.io/github/v/release/spawn81/DocFormBuilder?label=ultima%20versione&color=3b5d8a)](https://github.com/spawn81/DocFormBuilder/releases/latest)
 [![Scarica](https://img.shields.io/badge/scarica-Windows%20%C2%B7%20macOS-3b5d8a)](https://github.com/spawn81/DocFormBuilder/releases/latest)
+[![Licenza: CC BY-SA 4.0](https://img.shields.io/badge/licenza-CC%20BY--SA%204.0-3b5d8a)](LICENSE)
 [![CI](https://github.com/spawn81/DocFormBuilder/actions/workflows/ci.yml/badge.svg)](https://github.com/spawn81/DocFormBuilder/actions/workflows/ci.yml)
 
 Editor di moduli PDF per Windows e macOS. Apre un PDF con campi compilabili, ne conserva impaginazione e stili,
@@ -115,6 +116,8 @@ git tag v0.1.3 && git push origin v0.1.3
 Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json` e in `Cargo.toml`.
 
 ## Licenze
+DocBuilder è distribuito con licenza [Creative Commons Attribuzione - Condividi allo stesso modo 4.0 Internazionale (CC BY-SA 4.0)](LICENSE):
+puoi usarlo, modificarlo e ridistribuirlo citando l'autore e mantenendo la stessa licenza sulle versioni derivate.
 
 I font Liberation (SIL OFL 1.1) sono in `docbuilder-tauri/src-tauri/crates/docbuilder-pdf/fonts/`.
 

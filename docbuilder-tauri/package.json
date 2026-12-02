@@ -1,6 +1,7 @@
 {
   "name": "docbuilder-tauri",
   "private": true,
+  "license": "CC-BY-SA-4.0",
   "type": "module",
   "scripts": {
     "build": "nuxt build",
