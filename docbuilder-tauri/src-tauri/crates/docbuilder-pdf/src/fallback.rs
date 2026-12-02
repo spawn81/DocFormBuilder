@@ -79,7 +79,7 @@ impl Variant {
 
 /// Stato di un font di ripiego durante la modifica di un documento.
 pub struct FallbackUse {
-    variant: Variant,
+    pub(crate) variant: Variant,
     remapper: GlyphRemapper,
     /// carattere -> (gid originale, cid)
     chars: BTreeMap<char, (u16, u16)>,
@@ -124,7 +124,8 @@ impl FallbackUse {
     }
 
     /// Incorpora il font nel documento e lo registra nelle risorse delle pagine che lo usano.
-    pub fn embed(&self, doc: &mut Document) -> Result<(), String> {
+    /// `name`: nome della risorsa nelle pagine (vedi `TextEditor::font_resource`).
+    pub fn embed(&self, doc: &mut Document, name: &str) -> Result<(), String> {
         if self.chars.is_empty() {
             return Ok(());
         }
@@ -205,9 +206,8 @@ impl FallbackUse {
             "ToUnicode" => tu_id,
         });
 
-        let name = self.variant.resource_name();
         for page in &self.pages {
-            register_page_font(doc, *page, &name, type0).map_err(|e| e.to_string())?;
+            register_page_font(doc, *page, name, type0).map_err(|e| e.to_string())?;
         }
         Ok(())
     }

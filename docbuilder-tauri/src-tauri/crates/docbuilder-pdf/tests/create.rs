@@ -270,3 +270,31 @@ fn il_contratto_json_accetta_elementi_e_intestazione() {
     assert_eq!(out.get_pages().len(), 2);
     assert!(texts(&out, 1).iter().any(|t| t == "Ciao") && texts(&out, 2).join(" ").contains("2/2"));
 }
+#[test]
+fn un_secondo_salvataggio_non_rovina_il_testo_del_primo() {
+    let first = ExportRequest {
+        items: vec![text_item(1, [10.0, 100.0, 300.0, 60.0], "Ciao")],
+        ..Default::default()
+    };
+    let once = reload(export(blank(1), &first).unwrap());
+    let second = ExportRequest {
+        items: vec![text_item(1, [10.0, 200.0, 300.0, 160.0], "Mondo zzz")],
+        ..Default::default()
+    };
+    let twice = reload(export(once, &second).unwrap());
+    let all = texts(&twice, 1).join(" ");
+    assert!(all.contains("Ciao") && all.contains("Mondo zzz"), "{all}");
+    // e un terzo salvataggio
+    let third = ExportRequest {
+        items: vec![text_item(1, [10.0, 300.0, 300.0, 260.0], "Terzo xyz")],
+        ..Default::default()
+    };
+    let out = reload(export(twice, &third).unwrap());
+    let all = texts(&out, 1).join(" ");
+    assert!(
+        ["Ciao", "Mondo zzz", "Terzo xyz"]
+            .iter()
+            .all(|t| all.contains(t)),
+        "{all}"
+    );
+}

@@ -257,6 +257,7 @@ impl TextEditor {
 
     fn draw_text_spec(&mut self, t: &TextSpec) -> Result<(), TextEditError> {
         let lines = Self::wrap(t.var, t.text, t.size, t.width)?;
+        let font_name = self.font_resource(t.var);
         let fb = self
             .fallbacks
             .entry(t.var)
@@ -285,10 +286,7 @@ impl TextEditor {
             ops.push(Operation::new("BT", vec![]));
             ops.push(Operation::new(
                 "Tf",
-                vec![
-                    Object::Name(t.var.resource_name().into_bytes()),
-                    real(t.size),
-                ],
+                vec![Object::Name(font_name.clone()), real(t.size)],
             ));
             ops.push(Operation::new(
                 "Tm",

@@ -775,6 +775,8 @@ pub struct Edit {
 pub struct TextEditor {
     pub(crate) doc: Document,
     pub(crate) fallbacks: std::collections::BTreeMap<Variant, FallbackUse>,
+    /// accodato ai nomi dei font di ripiego, così non sovrascrivono quelli di una modifica precedente
+    font_suffix: String,
 }
 
 enum Seg {
@@ -784,10 +786,16 @@ enum Seg {
 
 impl TextEditor {
     pub fn new(doc: Document) -> Self {
+        let font_suffix = free_font_suffix(&doc);
         Self {
             doc,
             fallbacks: Default::default(),
+            font_suffix,
         }
+    }
+    /// Nome della risorsa font di ripiego per questa variante in questo documento.
+    pub(crate) fn font_resource(&self, var: Variant) -> Vec<u8> {
+        format!("{}{}", var.resource_name(), self.font_suffix).into_bytes()
     }
 
     pub fn document(&self) -> &Document {
@@ -1058,7 +1066,7 @@ impl TextEditor {
                         ops.push(Operation::new(
                             "Tf",
                             vec![
-                                Object::Name(var.resource_name().into_bytes()),
+                                Object::Name(self.font_resource(*var)),
                                 Object::Real(base_size as f32),
                             ],
                         ));
@@ -1104,9 +1112,35 @@ impl TextEditor {
     pub fn finish(mut self) -> Result<Document, TextEditError> {
         let fallbacks = std::mem::take(&mut self.fallbacks);
         for fb in fallbacks.values() {
-            fb.embed(&mut self.doc).map_err(TextEditError::Pdf)?;
+            let name = String::from_utf8_lossy(&self.font_resource(fb.variant)).into_owned();
+            fb.embed(&mut self.doc, &name).map_err(TextEditError::Pdf)?;
         }
         Ok(self.doc)
+    }
+}
+
+/// Suffisso che rende nuovi i nomi `DBF…` rispetto a quelli già nelle pagine (documento già salvato da DocBuilder).
+fn free_font_suffix(doc: &Document) -> String {
+    let mut used: std::collections::HashSet<Vec<u8>> = Default::default();
+    for pid in doc.get_pages().into_values() {
+        if let Ok(fonts) = doc.get_page_fonts(pid) {
+            used.extend(fonts.into_keys().filter(|k| k.starts_with(b"DBF")));
+        }
+    }
+    let mut n = 0;
+    loop {
+        let suffix = if n == 0 {
+            String::new()
+        } else {
+            format!("g{n}")
+        };
+        if !used
+            .iter()
+            .any(|k| k.ends_with(suffix.as_bytes()) && (n > 0 || k.len() == 6))
+        {
+            return suffix;
+        }
+        n += 1;
     }
 }
 
