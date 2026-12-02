@@ -42,6 +42,9 @@ const deleteBorder = ref(true)
 const dialogs = reactive({ newDocument: false, headerFooter: false })
 const clipboard = shallowRef<Field | null>(null)
 const showFieldBoxes = ref(true)
+const MERGE_KEY = 'docbuilder.mergeBorders'
+const mergeBorders = ref(typeof localStorage === 'undefined' || localStorage.getItem(MERGE_KEY) !== '0')
+watch(mergeBorders, v => localStorage.setItem(MERGE_KEY, v ? '1' : '0'))
 const gridSize = ref(0)
 const pageScaleNow = ref(PX_PER_PT)
 
@@ -208,6 +211,7 @@ async function load(getInfo: () => Promise<DocInfo>, blank: { width: number, hei
     baseSizes.value = sizes
     blankSpec.value = blank
     tool.value = 'select'
+    if (d.mergedBorders > 0) notify(t('msg.borders_merged_title'), t('msg.borders_merged_text', { n: d.mergedBorders }), 'neutral')
     if (d.hasXfa) notify(t('msg.xfa_title'), t('msg.xfa_text'), 'warning')
     return true
   } catch (e) {
@@ -218,7 +222,7 @@ async function load(getInfo: () => Promise<DocInfo>, blank: { width: number, hei
   }
 }
 
-const openFromPath = (path: string) => load(() => useBackend().openDocument(path))
+const openFromPath = (path: string) => load(() => useBackend().openDocument(path, mergeBorders.value))
 
 /** Crea un documento vuoto (dopo aver chiesto conferma se ci sono modifiche non salvate). */
 async function newDocument(spec: { width: number, height: number, pages: number }) {
@@ -578,7 +582,7 @@ export function useEditor() {
   return {
     // stato
     info, pdf, dialogs, pageSizes, pageCount, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
-    showFieldBoxes, gridSize, pageScaleNow, clipboard, checks, runs,
+    showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
     openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,

@@ -311,6 +311,192 @@ pub fn edit_ops(ops: &mut Vec<Operation>, rect: [f64; 4], action: Action) -> usi
     found
 }
 
+#[derive(Debug, Clone)]
+struct Line {
+    sub: Sub,
+    horizontal: bool,
+    /// y per le linee orizzontali, x per le verticali
+    pos: f64,
+    lo: f64,
+    hi: f64,
+}
+
+/// Linee singole tracciate con `S`: i possibili lati di un riquadro.
+fn single_lines(ops: &[Operation], paths: &[PaintedPath]) -> Vec<Line> {
+    let mut out = vec![];
+    for p in paths
+        .iter()
+        .filter(|p| matches!(ops[p.paint].operator.as_str(), "S" | "s"))
+    {
+        for s in &p.subs {
+            if s.is_rect
+                || s.closed
+                || s.segments != 1
+                || s.ctm[1].abs() > 1e-9
+                || s.ctm[2].abs() > 1e-9
+            {
+                continue;
+            }
+            let [x1, y1, x2, y2] = s.bbox;
+            if (y2 - y1) < 0.5 && (x2 - x1) > 1.0 {
+                out.push(Line {
+                    sub: s.clone(),
+                    horizontal: true,
+                    pos: (y1 + y2) / 2.0,
+                    lo: x1,
+                    hi: x2,
+                });
+            } else if (x2 - x1) < 0.5 && (y2 - y1) > 1.0 {
+                out.push(Line {
+                    sub: s.clone(),
+                    horizontal: false,
+                    pos: (x1 + x2) / 2.0,
+                    lo: y1,
+                    hi: y2,
+                });
+            }
+        }
+    }
+    out
+}
+
+/// Le quattro linee (alto, basso, sinistra, destra) che formano il riquadro del campo, se ci sono tutte.
+fn find_four_lines(lines: &[Line], r: [f64; 4]) -> Option<[usize; 4]> {
+    // per ogni lato: la linea più vicina al bordo del campo, con margine ammesso e lunghezza compatibile
+    let pick = |horizontal: bool, edge: f64, span: (f64, f64)| -> Option<usize> {
+        lines
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| {
+                let off = l.pos - edge;
+                let ok_pos = off.abs() <= MARGIN_OUT.max(MARGIN_IN);
+                l.horizontal == horizontal
+                    && ok_pos
+                    && l.lo >= span.0 - MARGIN_OUT - 1.0
+                    && l.lo <= span.0 + 3.0
+                    && l.hi <= span.1 + MARGIN_OUT + 1.0
+                    && l.hi >= span.1 - 3.0
+            })
+            .min_by(|a, b| (a.1.pos - edge).abs().total_cmp(&(b.1.pos - edge).abs()))
+            .map(|(i, _)| i)
+    };
+    let top = pick(true, r[3], (r[0], r[2]))?;
+    let bottom = pick(true, r[1], (r[0], r[2]))?;
+    let left = pick(false, r[0], (r[1], r[3]))?;
+    let right = pick(false, r[2], (r[1], r[3]))?;
+    // devono stare tutte e quattro nello stesso sistema di coordinate
+    let c = lines[top].sub.ctm;
+    [bottom, left, right]
+        .iter()
+        .all(|i| lines[*i].sub.ctm == c)
+        .then_some([top, bottom, left, right])
+}
+
+/// Sostituisce con un rettangolo ogni riquadro fatto di quattro linee separate che racchiude uno dei `rects`.
+/// Le linee condivise tra due campi (celle adiacenti) non si toccano. Restituisce quanti riquadri ha unito.
+pub fn unify_line_borders(ops: &mut Vec<Operation>, rects: &[[f64; 4]]) -> usize {
+    let paths = analyse(ops);
+    let lines = single_lines(ops, &paths);
+    if lines.len() < 4 {
+        return 0;
+    }
+    let found: Vec<[usize; 4]> = rects
+        .iter()
+        .filter_map(|r| find_four_lines(&lines, *r))
+        .collect();
+    // una linea usata da due riquadri è un lato in comune: quei riquadri restano come sono
+    let mut uses = std::collections::HashMap::<usize, usize>::new();
+    for f in &found {
+        for i in f {
+            *uses.entry(*i).or_default() += 1;
+        }
+    }
+    let mut remove = vec![false; ops.len()];
+    let mut replace: Vec<(usize, Operation)> = vec![];
+    let mut done = 0;
+    for f in found.iter().filter(|f| f.iter().all(|i| uses[i] == 1)) {
+        let [top, bottom, left, right] = *f;
+        let ctm = lines[top].sub.ctm;
+        let (a, d, e, g) = (ctm[0], ctm[3], ctm[4], ctm[5]);
+        if a.abs() < 1e-9 || d.abs() < 1e-9 {
+            continue;
+        }
+        let (x1, x2) = ((lines[left].pos - e) / a, (lines[right].pos - e) / a);
+        let (y1, y2) = ((lines[bottom].pos - g) / d, (lines[top].pos - g) / d);
+        let operands = [x1.min(x2), y1.min(y2), (x2 - x1).abs(), (y2 - y1).abs()]
+            .iter()
+            .map(|v| Object::Real(*v as f32))
+            .collect();
+        // il rettangolo prende il posto della prima linea e usa il suo tracciato (stesso stile)
+        let first = *f.iter().min_by_key(|i| lines[**i].sub.start).unwrap();
+        for i in f {
+            let l = &lines[*i];
+            remove[l.sub.start..l.sub.end]
+                .iter_mut()
+                .for_each(|r| *r = true);
+        }
+        replace.push((lines[first].sub.start, Operation::new("re", operands)));
+        done += 1;
+    }
+    if done == 0 {
+        return 0;
+    }
+    // i tracciati rimasti senza linee non devono più disegnare nulla
+    for p in &paths {
+        let all_removed = p.subs.iter().all(|s| remove[s.start]);
+        let has_replacement = p
+            .subs
+            .iter()
+            .any(|s| replace.iter().any(|(i, _)| *i == s.start));
+        if all_removed
+            && !has_replacement
+            && p.subs
+                .iter()
+                .all(|s| lines.iter().any(|l| l.sub.start == s.start))
+        {
+            replace.push((p.paint, Operation::new("n", vec![])));
+        }
+    }
+    let mut out = Vec::with_capacity(ops.len());
+    for (i, op) in ops.drain(..).enumerate() {
+        if let Some((_, r)) = replace.iter().find(|(idx, _)| *idx == i) {
+            out.push(r.clone());
+        } else if !remove[i] {
+            out.push(op);
+        }
+    }
+    *ops = out;
+    done
+}
+
+/// Unisce i riquadri a quattro linee di tutte le pagine, rispetto ai campi del documento.
+pub fn unify_document(doc: &mut Document) -> usize {
+    let mut by_page: std::collections::BTreeMap<u32, Vec<[f64; 4]>> = Default::default();
+    for f in crate::acroform::list_fields(doc) {
+        for w in &f.widgets {
+            by_page.entry(w.page).or_default().push(w.rect);
+        }
+    }
+    let pages = doc.get_pages();
+    let mut total = 0;
+    for (page, rects) in by_page {
+        let Some(pid) = pages.get(&page).copied() else {
+            continue;
+        };
+        let Ok(mut content) = Content::decode(&doc.get_page_content(pid)) else {
+            continue;
+        };
+        let n = unify_line_borders(&mut content.operations, &rects);
+        if n > 0
+            && let Ok(bytes) = content.encode()
+            && doc.change_page_content(pid, bytes).is_ok()
+        {
+            total += n;
+        }
+    }
+    total
+}
+
 /// Come `edit_ops`, sul contenuto della pagina `page_id` del documento.
 pub fn edit_page(
     doc: &mut Document,
@@ -461,5 +647,48 @@ mod tests {
         assert_eq!(names(&ops), ["w", "re", "S"]);
         let v: Vec<f64> = ops[1].operands.iter().filter_map(num).collect();
         assert_eq!(v, vec![50.0, 60.0, 150.0, 30.0]);
+    }
+
+    fn line(x1: f64, y1: f64, x2: f64, y2: f64) -> Vec<Operation> {
+        vec![op("m", &[x1, y1]), op("l", &[x2, y2]), op("S", &[])]
+    }
+    fn four(r: [f64; 4]) -> Vec<Operation> {
+        let mut v = vec![op("w", &[0.5])];
+        v.extend(line(r[0], r[3], r[2], r[3]));
+        v.extend(line(r[0], r[1], r[2], r[1]));
+        v.extend(line(r[0], r[1], r[0], r[3]));
+        v.extend(line(r[2], r[1], r[2], r[3]));
+        v
+    }
+    #[test]
+    fn quattro_linee_diventano_un_rettangolo() {
+        let r = [10.0, 10.0, 110.0, 30.0];
+        let mut ops = four(r);
+        assert_eq!(unify_line_borders(&mut ops, &[r]), 1);
+        assert_eq!(names(&ops), ["w", "re", "S", "n", "n", "n"]);
+        assert_eq!(ops[1].operands[2], Object::Real(100.0));
+        assert_eq!(ops[1].operands[3], Object::Real(20.0));
+    }
+    #[test]
+    fn tre_lati_non_bastano() {
+        let r = [10.0, 10.0, 110.0, 30.0];
+        let mut ops = four(r);
+        ops.truncate(ops.len() - 3);
+        let before = names(&ops).join(",");
+        assert_eq!(unify_line_borders(&mut ops, &[r]), 0);
+        assert_eq!(names(&ops).join(","), before);
+    }
+    #[test]
+    fn un_lato_in_comune_tra_due_campi_non_si_tocca() {
+        let a = [10.0, 10.0, 110.0, 30.0];
+        let b = [110.0, 10.0, 210.0, 30.0];
+        let mut ops = four(a);
+        // il campo b non ha una linea sinistra propria: usa il lato destro di a
+        ops.extend(line(b[0], b[3], b[2], b[3]));
+        ops.extend(line(b[0], b[1], b[2], b[1]));
+        ops.extend(line(b[2], b[1], b[2], b[3]));
+        let n = ops.len();
+        assert_eq!(unify_line_borders(&mut ops, &[a, b]), 0);
+        assert_eq!(ops.len(), n);
     }
 }

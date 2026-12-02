@@ -13,6 +13,8 @@ pub struct Session {
     pub path: PathBuf,
     pub bytes: Arc<Vec<u8>>,
     doc: Document,
+    /// riquadri a quattro linee unificati in un rettangolo all'apertura
+    merged_borders: usize,
 }
 
 #[derive(Debug, Serialize)]
@@ -23,6 +25,7 @@ pub struct DocInfo {
     pub pages: u32,
     pub fields: Vec<Field>,
     pub has_xfa: bool,
+    pub merged_borders: usize,
 }
 
 /// Elemento con cui il testo modificato andrebbe a sovrapporsi.
@@ -77,7 +80,8 @@ fn is_pdf(path: &Path) -> bool {
 }
 
 impl Session {
-    pub fn open(path: &Path) -> Result<Self, String> {
+    /// `merge_borders`: sostituisce con un rettangolo i bordi fatti di quattro linee separate.
+    pub fn open(path: &Path, merge_borders: bool) -> Result<Self, String> {
         if !is_pdf(path) {
             return Err("Seleziona un file con estensione .pdf.".into());
         }
@@ -87,17 +91,23 @@ impl Session {
             return Err("Il file supera il limite di 200 MB.".into());
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Impossibile leggere il file: {e}"))?;
-        let doc = Document::load_mem(&bytes).map_err(open_error)?;
+        let mut doc = Document::load_mem(&bytes).map_err(open_error)?;
         if doc.is_encrypted() {
             return Err("Il PDF è protetto da password e non può essere aperto.".into());
         }
         if doc.get_pages().is_empty() {
             return Err("Il PDF non contiene pagine.".into());
         }
+        let merged_borders = if merge_borders {
+            crate::borders::unify_document(&mut doc)
+        } else {
+            0
+        };
         Ok(Self {
             path: path.to_path_buf(),
             bytes: Arc::new(bytes),
             doc,
+            merged_borders,
         })
     }
 
@@ -113,6 +123,7 @@ impl Session {
             path: PathBuf::from("Nuovo documento.pdf"),
             bytes: Arc::new(bytes),
             doc,
+            merged_borders: 0,
         })
     }
 
@@ -127,6 +138,7 @@ impl Session {
             pages: self.doc.get_pages().len() as u32,
             fields: list_fields(&self.doc),
             has_xfa: has_xfa(&self.doc),
+            merged_borders: self.merged_borders,
         }
     }
 

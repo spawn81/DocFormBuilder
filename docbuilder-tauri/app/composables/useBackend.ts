@@ -3,7 +3,7 @@ import type { DocInfo, ExportInfo, ExportRequest, Project, TextCheck, TextEdit, 
 export interface Backend {
   readonly native: boolean
   pickPdf(): Promise<string | null>
-  openDocument(path: string): Promise<DocInfo>
+  openDocument(path: string, mergeBorders: boolean): Promise<DocInfo>
   newDocument(width: number, height: number, pages: number): Promise<DocInfo>
   documentBytes(): Promise<Uint8Array>
   textRuns(page: number): Promise<TextRun[]>
@@ -38,7 +38,7 @@ function tauriBackend(): Backend {
       const r = await open({ multiple: false, directory: false, filters: [{ name: t('dialog.pdf'), extensions: ['pdf'] }] })
       return typeof r === 'string' ? r : null
     },
-    openDocument: path => call<DocInfo>('open_document', { path }),
+    openDocument: (path, mergeBorders) => call<DocInfo>('open_document', { path, mergeBorders }),
     newDocument: (width, height, pages) => call<DocInfo>('new_document', { width, height, pages }),
     async documentBytes() {
       return new Uint8Array(await call<ArrayBuffer>('document_bytes'))
@@ -97,7 +97,7 @@ function browserBackend(): Backend {
   return {
     native: false,
     pickPdf: async () => '/esempio/modulo.pdf',
-    openDocument: async () => (await post('/open')).json(),
+    openDocument: async (_path, mergeBorders) => (await post('/open', { mergeBorders })).json(),
     newDocument: async (width, height, pages) => (await post('/new', { width, height, pages })).json(),
     documentBytes: async () => new Uint8Array(await (await fetch(`${base}/bytes`)).arrayBuffer()),
     textRuns: async page => (await post('/runs', { page })).json(),

@@ -23,7 +23,8 @@ fn handle(
     match url {
         "/api/open" => {
             let mut s = session.lock().unwrap();
-            *s = Session::open(Path::new(default_path))?;
+            let merge = body["mergeBorders"].as_bool().unwrap_or(true);
+            *s = Session::open(Path::new(default_path), merge)?;
             json(serde_json::to_vec(&s.info()).unwrap())
         }
         "/api/new" => {
@@ -69,7 +70,7 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     let path = args.get(1).expect("percorso del PDF").clone();
     let port = args.get(2).map(String::as_str).unwrap_or("8787");
-    let session = Mutex::new(Session::open(Path::new(&path)).expect("PDF valido"));
+    let session = Mutex::new(Session::open(Path::new(&path), true).expect("PDF valido"));
     let server = Server::http(format!("127.0.0.1:{port}")).unwrap();
     eprintln!("dev_server su http://127.0.0.1:{port} con {path}");
     for mut req in server.incoming_requests() {

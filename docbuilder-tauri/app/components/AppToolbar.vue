@@ -57,7 +57,9 @@ const zoomItems = computed<DropdownMenuItem[][]>(() => [
 
 const projectItems = computed<DropdownMenuItem[]>(() => [
   { label: t('toolbar.save_project'), icon: 'i-lucide-save', kbds: [mod.value, 'S'], disabled: !hasDoc.value, onSelect: () => editor.saveProject() },
-  { label: t('toolbar.open_project'), icon: 'i-lucide-folder-open', onSelect: () => editor.openProject() }
+  { label: t('toolbar.open_project'), icon: 'i-lucide-folder-open', onSelect: () => editor.openProject() },
+  { type: 'separator' },
+  { type: 'checkbox', label: t('toolbar.merge_borders'), checked: editor.mergeBorders.value, onUpdateChecked: (v: boolean) => { editor.mergeBorders.value = v } }
 ])
 
 const zoomLabel = computed(() => (editor.fit.value === 'custom' ? `${editor.zoom.value}%` : editor.fit.value === 'width' ? t('toolbar.zoom_width') : t('toolbar.zoom_page')))

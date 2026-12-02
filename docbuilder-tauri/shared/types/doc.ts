@@ -53,6 +53,8 @@ export interface DocInfo {
   pages: number
   fields: Field[]
   hasXfa: boolean
+  /** riquadri a quattro linee sostituiti da un rettangolo all'apertura */
+  mergedBorders: number
 }
 
 export interface FieldPatch {

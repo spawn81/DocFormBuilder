@@ -28,10 +28,16 @@ fn with_session<T>(
 }
 
 #[tauri::command]
-pub async fn open_document(state: State<'_, AppState>, path: String) -> CmdResult<DocInfo> {
-    let session = tauri::async_runtime::spawn_blocking(move || Session::open(Path::new(&path)))
-        .await
-        .map_err(|e| e.to_string())??;
+pub async fn open_document(
+    state: State<'_, AppState>,
+    path: String,
+    merge_borders: Option<bool>,
+) -> CmdResult<DocInfo> {
+    let merge = merge_borders.unwrap_or(true);
+    let session =
+        tauri::async_runtime::spawn_blocking(move || Session::open(Path::new(&path), merge))
+            .await
+            .map_err(|e| e.to_string())??;
     let info = session.info();
     *state
         .session
