@@ -13,3 +13,4 @@ ttf-parser = "0.25.1"
 
 [dev-dependencies]
 serde_json = "1.0"
+tiny_http = "0.12.0"

@@ -38,12 +38,6 @@ export default defineNuxtConfig({
       strictPort: true
     }
   },
-  hooks: {
-    // dati di prova per sviluppare l'interfaccia nel browser: mai nella build
-    'nitro:config'(config) {
-      if (config.dev) config.publicAssets = [...(config.publicAssets ?? []), { dir: decodeURIComponent(new URL('./dev-fixtures', import.meta.url).pathname), baseURL: '/dev' }]
-    }
-  },
 
   eslint: {
     config: {

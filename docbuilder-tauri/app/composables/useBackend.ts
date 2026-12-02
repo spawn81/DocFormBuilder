@@ -1,4 +1,4 @@
-import type { DocInfo, ExportInfo, ExportRequest, Project, TextCheck, TextRun } from '#shared/types/doc'
+import type { DocInfo, ExportInfo, ExportRequest, Project, TextCheck, TextEdit, TextRun } from '#shared/types/doc'
 
 export interface Backend {
   readonly native: boolean
@@ -6,7 +6,8 @@ export interface Backend {
   openDocument(path: string): Promise<DocInfo>
   documentBytes(): Promise<Uint8Array>
   textRuns(page: number): Promise<TextRun[]>
-  checkTextEdit(page: number, run: number, text: string): Promise<TextCheck>
+  checkTextEdit(edit: TextEdit): Promise<TextCheck>
+  previewDocument(request: ExportRequest): Promise<Uint8Array>
   pickExportPath(defaultName: string): Promise<string | null>
   exportDocument(request: ExportRequest, outPath: string): Promise<ExportInfo>
   pickProjectSave(defaultName: string): Promise<string | null>
@@ -41,7 +42,10 @@ function tauriBackend(): Backend {
       return new Uint8Array(await call<ArrayBuffer>('document_bytes'))
     },
     textRuns: page => call<TextRun[]>('text_runs', { page }),
-    checkTextEdit: (page, run, text) => call<TextCheck>('check_text_edit', { page, run, text }),
+    checkTextEdit: edit => call<TextCheck>('check_text_edit', { edit }),
+    async previewDocument(request) {
+      return new Uint8Array(await call<ArrayBuffer>('preview_document', { request }))
+    },
     async pickExportPath(defaultName) {
       const { save } = await import('@tauri-apps/plugin-dialog')
       return save({ defaultPath: defaultName, filters: [{ name: t('dialog.pdf'), extensions: ['pdf'] }] })
@@ -79,18 +83,23 @@ function tauriBackend(): Backend {
   }
 }
 
-/** Solo per lo sviluppo nel browser: dati di prova generati da `dump_fixture`. */
+/** Solo per lo sviluppo nel browser: usa il motore Rust vero tramite `dev_server` (vedi README). */
 function browserBackend(): Backend {
-  let fixture: { info: DocInfo, runs: Record<string, TextRun[]> } | null = null
-  const load = async () => (fixture ??= await (await fetch('/dev/fixture.json')).json())
+  const base = 'http://127.0.0.1:8787/api'
+  const post = async (path: string, body: unknown = {}) => {
+    const r = await fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })
+    if (!r.ok) throw new Error(await r.text())
+    return r
+  }
   const unavailable = () => Promise.reject(new Error(t('msg.desktop_only')))
   return {
     native: false,
     pickPdf: async () => '/esempio/modulo.pdf',
-    openDocument: async () => (await load()).info,
-    documentBytes: async () => new Uint8Array(await (await fetch('/dev/sample.pdf')).arrayBuffer()),
-    textRuns: async page => (await load()).runs[String(page)] ?? [],
-    checkTextEdit: async (_p, _r, text) => ({ ok: true, overflow: text.length > 60, usedFallback: /[wkyj€]/i.test(text), missing: [], error: null }),
+    openDocument: async () => (await post('/open')).json(),
+    documentBytes: async () => new Uint8Array(await (await fetch(`${base}/bytes`)).arrayBuffer()),
+    textRuns: async page => (await post('/runs', { page })).json(),
+    checkTextEdit: async edit => (await post('/check', { edit })).json(),
+    previewDocument: async request => new Uint8Array(await (await post('/preview', { request })).arrayBuffer()),
     pickExportPath: unavailable,
     exportDocument: unavailable,
     pickProjectSave: unavailable,

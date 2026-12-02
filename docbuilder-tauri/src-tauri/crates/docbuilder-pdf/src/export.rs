@@ -43,6 +43,10 @@ pub struct NewField {
     pub props: FieldPatch,
 }
 
+fn yes() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum FieldOp {
@@ -57,9 +61,15 @@ pub enum FieldOp {
         id: String,
         widget: Option<usize>,
         rect: [f64; 4],
+        /// sposta e ridimensiona anche il riquadro disegnato nella pagina
+        #[serde(default = "yes")]
+        border: bool,
     },
     Delete {
         id: String,
+        /// elimina anche il riquadro disegnato nella pagina
+        #[serde(default = "yes")]
+        border: bool,
     },
     Value {
         id: String,
@@ -265,6 +275,24 @@ impl FormEditor {
             .into_iter()
             .find(|f| f.id == s)
             .ok_or(FormError::NotFound(s))
+    }
+
+    /// Vero per i campi creati in questa sessione: non hanno un riquadro nella pagina originale.
+    fn is_new(&self, id: ObjectId) -> bool {
+        self.created.values().any(|v| *v == id)
+    }
+
+    /// Applica al riquadro disegnato nella pagina (se esiste) l'azione indicata.
+    fn follow_border(
+        &mut self,
+        page: u32,
+        rect: [f64; 4],
+        action: crate::borders::Action,
+    ) -> Result<(), FormError> {
+        if let Some(pid) = self.doc.get_pages().get(&page).copied() {
+            crate::borders::edit_page(&mut self.doc, pid, rect, action)?;
+        }
+        Ok(())
     }
 
     fn helv_font(&mut self) -> ObjectId {
@@ -797,7 +825,12 @@ impl FormEditor {
                 let id = self.resolve_id(id)?;
                 self.set_value(id, value)
             }
-            FieldOp::Move { id, widget, rect } => {
+            FieldOp::Move {
+                id,
+                widget,
+                rect,
+                border,
+            } => {
                 let id = self.resolve_id(id)?;
                 let f = self.field(id)?;
                 let w = f
@@ -811,6 +844,9 @@ impl FormEditor {
                     rect[0].max(rect[2]),
                     rect[1].max(rect[3]),
                 ];
+                if *border && !self.is_new(id) {
+                    self.follow_border(w.page, w.rect, crate::borders::Action::Resize(r))?;
+                }
                 self.doc.get_dictionary_mut(wid)?.set(
                     "Rect",
                     r.iter()
@@ -820,9 +856,14 @@ impl FormEditor {
                 let nf = self.field(id)?;
                 self.regen_appearance(&nf)
             }
-            FieldOp::Delete { id } => {
+            FieldOp::Delete { id, border } => {
                 let id = self.resolve_id(id)?;
                 let f = self.field(id)?;
+                if *border && !self.is_new(id) {
+                    for w in &f.widgets {
+                        self.follow_border(w.page, w.rect, crate::borders::Action::Remove)?;
+                    }
+                }
                 for w in &f.widgets {
                     let wid = parse_id(&w.id).unwrap();
                     for (_, pid) in self.doc.get_pages() {

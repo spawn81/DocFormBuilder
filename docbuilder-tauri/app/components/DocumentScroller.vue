@@ -84,7 +84,8 @@ watch(scale, (n, o) => {
   scroller.value.scrollTop = (scroller.value.scrollTop + box.h / 2) * (n / o) - box.h / 2
 }, { immediate: true })
 
-watch(() => editor.pdf.value, () => {
+// torna in cima solo aprendo un altro file, non quando l'anteprima sostituisce il PDF
+watch(() => editor.info.value?.path, () => {
   scroller.value?.scrollTo({ top: 0 })
   scrollTop.value = 0
 })

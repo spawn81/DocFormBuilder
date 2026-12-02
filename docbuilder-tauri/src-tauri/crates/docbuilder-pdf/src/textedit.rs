@@ -629,6 +629,10 @@ pub struct TextRun {
 /// Il testo giustificato produce spazi tra parole di oltre 1,5 corpi.
 const MAX_GAP_EM: f64 = 3.0;
 
+/// Limiti della compressione del testo: larghezza minima e corpo minimo (frazioni dell'originale).
+pub const MIN_TZ: f64 = 0.75;
+pub const MIN_SIZE: f64 = 0.8;
+
 /// Come sopra, ma tra frammenti di blocchi `BT` diversi.
 const MAX_GAP_OTHER_BT_EM: f64 = 1.0;
 
@@ -744,6 +748,8 @@ pub struct ReplaceOutcome {
     pub new_width: f64,
     /// almeno un carattere è stato scritto con il font di ripiego
     pub used_fallback: bool,
+    /// il testo è stato stretto: (fattore di larghezza, fattore del corpo)
+    pub fit: Option<(f64, f64)>,
 }
 
 impl ReplaceOutcome {
@@ -755,10 +761,14 @@ impl ReplaceOutcome {
 
 /// Modifica richiesta: `run` è l'indice restituito da `extract_runs` sul documento originale.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Edit {
     pub page: u32,
     pub run: usize,
     pub text: String,
+    /// Larghezza disponibile in punti: se il testo è più largo viene stretto per entrarci.
+    #[serde(default)]
+    pub fit_to: Option<f64>,
 }
 
 /// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
@@ -795,6 +805,7 @@ impl TextEditor {
             page,
             run: run_index,
             text: new_text.to_string(),
+            fit_to: None,
         }])?;
         Ok(r.remove(0))
     }
@@ -816,7 +827,30 @@ impl TextEditor {
                 let run = runs
                     .get(edit.run)
                     .ok_or(TextEditError::RunNotFound(edit.run))?;
-                let out = self.edit_run(pid, &an, run, &edit.text, &mut replacement)?;
+                let out = match edit.fit_to {
+                    Some(avail) => {
+                        // prova senza restringere: se non entra, riscrive la riga stretta
+                        let mut scratch = Default::default();
+                        let natural =
+                            self.edit_run(pid, &an, run, &edit.text, None, &mut scratch)?;
+                        if natural.new_width > avail + 0.5 && natural.new_width > 0.0 {
+                            let s = (avail / natural.new_width).clamp(0.0, 1.0);
+                            let tz = s.max(MIN_TZ);
+                            let size = (s / tz).max(MIN_SIZE);
+                            self.edit_run(
+                                pid,
+                                &an,
+                                run,
+                                &edit.text,
+                                Some((tz, size)),
+                                &mut replacement,
+                            )?
+                        } else {
+                            self.edit_run(pid, &an, run, &edit.text, None, &mut replacement)?
+                        }
+                    }
+                    None => self.edit_run(pid, &an, run, &edit.text, None, &mut replacement)?,
+                };
                 outcomes[ei] = Some(out);
             }
             if replacement.is_empty() {
@@ -844,6 +878,7 @@ impl TextEditor {
         an: &Analysis,
         run: &[usize],
         new_text: &str,
+        fit: Option<(f64, f64)>,
         replacement: &mut std::collections::HashMap<usize, Vec<Operation>>,
     ) -> Result<ReplaceOutcome, TextEditError> {
         let refs = char_refs(an, run);
@@ -859,6 +894,8 @@ impl TextEditor {
         while sfx < max_common - p && old[old.len() - 1 - sfx] == new[new.len() - 1 - sfx] {
             sfx += 1
         }
+        // restringendo, tutta la riga viene riscritta nel primo frammento
+        let (p, sfx) = if fit.is_some() { (0, 0) } else { (p, sfx) };
         let (old_lo, old_hi) = (p, old.len() - sfx);
         let inserted: String = new[p..new.len() - sfx].concat();
 
@@ -869,6 +906,7 @@ impl TextEditor {
                 old_width,
                 new_width: old_width,
                 used_fallback: false,
+                fit: None,
             });
         }
 
@@ -943,10 +981,17 @@ impl TextEditor {
                 insert_here(&mut segs, &mut push_orig)?;
             }
 
-            // operatori
+            // operatori; con la riga stretta il frammento di destinazione usa corpo e larghezza ridotti
+            let (tz_f, sz_f) = if k == target_k {
+                fit.unwrap_or((1.0, 1.0))
+            } else {
+                (1.0, 1.0)
+            };
+            let scaled = tz_f != 1.0 || sz_f != 1.0;
+            let (base_size, base_tz) = (f.size * sz_f, f.tz * tz_f);
             let orig_state = GState {
-                size: f.size,
-                tz: f.tz,
+                size: base_size,
+                tz: base_tz,
                 tc: f.tc,
                 tw: f.tw,
                 ..Default::default()
@@ -956,15 +1001,28 @@ impl TextEditor {
             let mut new_adv = 0.0;
             let mut in_fallback = false;
             let font_name = f.font.clone();
+            if scaled {
+                ops.push(Operation::new(
+                    "Tf",
+                    vec![
+                        Object::Name(font_name.clone()),
+                        Object::Real(base_size as f32),
+                    ],
+                ));
+                ops.push(Operation::new("Tz", vec![Object::Real(base_tz as f32)]));
+            }
             for seg in &segs {
                 match seg {
                     Seg::Orig(v) => {
                         if in_fallback {
                             ops.push(Operation::new(
                                 "Tf",
-                                vec![Object::Name(font_name.clone()), Object::Real(f.size as f32)],
+                                vec![
+                                    Object::Name(font_name.clone()),
+                                    Object::Real(base_size as f32),
+                                ],
                             ));
-                            ops.push(Operation::new("Tz", vec![Object::Real(f.tz as f32)]));
+                            ops.push(Operation::new("Tz", vec![Object::Real(base_tz as f32)]));
                             in_fallback = false;
                         }
                         let bytes: Vec<u8> = if font.two_byte {
@@ -988,19 +1046,22 @@ impl TextEditor {
                         for ch in text.chars() {
                             let cid = fb.cid(ch).expect("glifo verificato");
                             bytes.extend_from_slice(&cid.to_be_bytes());
-                            w += (FallbackUse::width(*var, ch).unwrap_or(0.0) / 1000.0 * f.size
+                            w += (FallbackUse::width(*var, ch).unwrap_or(0.0) / 1000.0 * base_size
                                 + f.tc)
-                                * (f.tz * hs / 100.0);
+                                * (base_tz * hs / 100.0);
                         }
                         new_adv += w;
                         ops.push(Operation::new(
                             "Tf",
                             vec![
                                 Object::Name(var.resource_name().into_bytes()),
-                                Object::Real(f.size as f32),
+                                Object::Real(base_size as f32),
                             ],
                         ));
-                        ops.push(Operation::new("Tz", vec![Object::Real((f.tz * hs) as f32)]));
+                        ops.push(Operation::new(
+                            "Tz",
+                            vec![Object::Real((base_tz * hs) as f32)],
+                        ));
                         ops.push(Operation::new(
                             "TJ",
                             vec![Object::Array(vec![pdf_string(bytes)])],
@@ -1009,7 +1070,7 @@ impl TextEditor {
                     }
                 }
             }
-            if in_fallback {
+            if in_fallback || scaled {
                 ops.push(Operation::new(
                     "Tf",
                     vec![Object::Name(font_name.clone()), Object::Real(f.size as f32)],
@@ -1031,6 +1092,7 @@ impl TextEditor {
             old_width,
             new_width: new_total,
             used_fallback,
+            fit,
         })
     }
 

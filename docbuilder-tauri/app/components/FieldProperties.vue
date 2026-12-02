@@ -336,6 +336,11 @@ const hasBorderBg = computed(() => props.field.kind !== 'button')
         variant="outline"
         @click="editor.duplicateField(field.id)"
       />
+      <USwitch
+        v-model="editor.deleteBorder.value"
+        :label="t('field.delete_border')"
+        class="basis-full"
+      />
       <UButton
         icon="i-lucide-trash-2"
         :label="t('field.elimina')"

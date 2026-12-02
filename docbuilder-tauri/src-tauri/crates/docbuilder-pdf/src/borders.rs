@@ -1,0 +1,465 @@
+//! Bordi e sfondi dei campi disegnati nel contenuto della pagina.
+//!
+//! Molti moduli non fanno disegnare il riquadro al campo: lo disegnano come tracciato nella pagina.
+//! Eliminando o spostando il campo, il riquadro va seguito. Si riconoscono i tracciati
+//! (rettangoli `re` o percorsi chiusi `m l l l h`) il cui riquadro coincide con quello del campo.
+use lopdf::content::{Content, Operation};
+use lopdf::{Document, Object, ObjectId};
+
+const PAINT: &[&str] = &["S", "s", "B", "B*", "b", "b*", "f", "F", "f*"];
+/// Il riquadro disegnato può stare fuori dal campo fino a questa distanza (punti)...
+const MARGIN_OUT: f64 = 5.0;
+/// ...o dentro fino a questa.
+const MARGIN_IN: f64 = 2.0;
+
+type M = [f64; 6];
+const IDENT: M = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0];
+
+#[derive(Debug, Clone)]
+struct Sub {
+    start: usize,
+    /// primo indice dopo l'ultimo operatore del sotto-percorso
+    end: usize,
+    bbox: [f64; 4],
+    is_rect: bool,
+    segments: usize,
+    closed: bool,
+    ctm: M,
+}
+
+#[derive(Debug)]
+struct PaintedPath {
+    subs: Vec<Sub>,
+    paint: usize,
+}
+
+fn num(o: &Object) -> Option<f64> {
+    match o {
+        Object::Integer(i) => Some(*i as f64),
+        Object::Real(r) => Some(*r as f64),
+        _ => None,
+    }
+}
+
+fn mul(a: M, b: M) -> M {
+    [
+        a[0] * b[0] + a[1] * b[2],
+        a[0] * b[1] + a[1] * b[3],
+        a[2] * b[0] + a[3] * b[2],
+        a[2] * b[1] + a[3] * b[3],
+        a[4] * b[0] + a[5] * b[2] + b[4],
+        a[4] * b[1] + a[5] * b[3] + b[5],
+    ]
+}
+
+fn apply(m: M, x: f64, y: f64) -> (f64, f64) {
+    (x * m[0] + y * m[2] + m[4], x * m[1] + y * m[3] + m[5])
+}
+
+struct Builder {
+    start: usize,
+    pts: Vec<(f64, f64)>,
+    segments: usize,
+    closed: bool,
+    ctm: M,
+}
+
+impl Builder {
+    fn finish(self, end: usize) -> Option<Sub> {
+        if self.pts.is_empty() {
+            return None;
+        }
+        let (mut x1, mut y1, mut x2, mut y2) = (f64::MAX, f64::MAX, f64::MIN, f64::MIN);
+        for (x, y) in &self.pts {
+            x1 = x1.min(*x);
+            y1 = y1.min(*y);
+            x2 = x2.max(*x);
+            y2 = y2.max(*y);
+        }
+        let back_to_start = self.pts.first() == self.pts.last();
+        Some(Sub {
+            start: self.start,
+            end,
+            bbox: [x1, y1, x2, y2],
+            is_rect: false,
+            segments: self.segments,
+            closed: self.closed || back_to_start,
+            ctm: self.ctm,
+        })
+    }
+}
+
+fn analyse(ops: &[Operation]) -> Vec<PaintedPath> {
+    let mut out = vec![];
+    let mut ctm = IDENT;
+    let mut stack: Vec<M> = vec![];
+    let mut subs: Vec<Sub> = vec![];
+    let mut cur: Option<Builder> = None;
+    let flush = |cur: &mut Option<Builder>, subs: &mut Vec<Sub>, end: usize| {
+        if let Some(b) = cur.take()
+            && let Some(s) = b.finish(end)
+        {
+            subs.push(s);
+        }
+    };
+    for (i, op) in ops.iter().enumerate() {
+        let n: Vec<f64> = op.operands.iter().filter_map(num).collect();
+        match op.operator.as_str() {
+            "q" => stack.push(ctm),
+            "Q" => {
+                if let Some(c) = stack.pop() {
+                    ctm = c;
+                }
+            }
+            "cm" if n.len() == 6 => ctm = mul([n[0], n[1], n[2], n[3], n[4], n[5]], ctm),
+            "m" if n.len() == 2 => {
+                flush(&mut cur, &mut subs, i);
+                cur = Some(Builder {
+                    start: i,
+                    pts: vec![apply(ctm, n[0], n[1])],
+                    segments: 0,
+                    closed: false,
+                    ctm,
+                });
+            }
+            "l" if n.len() == 2 => {
+                if let Some(b) = cur.as_mut() {
+                    b.pts.push(apply(ctm, n[0], n[1]));
+                    b.segments += 1;
+                }
+            }
+            "c" if n.len() == 6 => {
+                if let Some(b) = cur.as_mut() {
+                    b.pts.extend([
+                        apply(ctm, n[0], n[1]),
+                        apply(ctm, n[2], n[3]),
+                        apply(ctm, n[4], n[5]),
+                    ]);
+                    b.segments += 1;
+                }
+            }
+            "v" | "y" if n.len() == 4 => {
+                if let Some(b) = cur.as_mut() {
+                    b.pts
+                        .extend([apply(ctm, n[0], n[1]), apply(ctm, n[2], n[3])]);
+                    b.segments += 1;
+                }
+            }
+            "h" => {
+                if let Some(b) = cur.as_mut() {
+                    b.closed = true;
+                }
+            }
+            "re" if n.len() == 4 => {
+                flush(&mut cur, &mut subs, i);
+                let (x1, y1) = apply(ctm, n[0], n[1]);
+                let (x2, y2) = apply(ctm, n[0] + n[2], n[1] + n[3]);
+                subs.push(Sub {
+                    start: i,
+                    end: i + 1,
+                    bbox: [x1.min(x2), y1.min(y2), x1.max(x2), y1.max(y2)],
+                    is_rect: true,
+                    segments: 4,
+                    closed: true,
+                    ctm,
+                });
+            }
+            p if PAINT.contains(&p) => {
+                flush(&mut cur, &mut subs, i);
+                if !subs.is_empty() {
+                    out.push(PaintedPath {
+                        subs: std::mem::take(&mut subs),
+                        paint: i,
+                    });
+                }
+            }
+            "n" | "W" | "W*" => {
+                // tracciati usati come ritaglio: non sono bordi
+                if op.operator == "n" {
+                    cur = None;
+                    subs.clear();
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// Solo per esplorare i documenti: descrive i tracciati dipinti vicini a `rect`.
+#[doc(hidden)]
+pub fn debug_paths(ops: &[Operation], rect: [f64; 4], margin: f64) -> Vec<String> {
+    let mut out = vec![];
+    for p in analyse(ops) {
+        for s in &p.subs {
+            let b = s.bbox;
+            if b[0] < rect[2] + margin
+                && b[2] > rect[0] - margin
+                && b[1] < rect[3] + margin
+                && b[3] > rect[1] - margin
+            {
+                out.push(format!(
+                    "{} bbox=[{:.1},{:.1},{:.1},{:.1}] rect={} segs={} chiuso={} ops={}..{}",
+                    ops[p.paint].operator,
+                    b[0],
+                    b[1],
+                    b[2],
+                    b[3],
+                    s.is_rect,
+                    s.segments,
+                    s.closed,
+                    s.start,
+                    s.end
+                ));
+            }
+        }
+    }
+    out
+}
+
+/// Distanza di ogni lato del tracciato dal lato del campo: positiva se il tracciato sta fuori.
+fn margins(sub: &Sub, rect: [f64; 4]) -> [f64; 4] {
+    let b = sub.bbox;
+    [
+        rect[0] - b[0],
+        rect[1] - b[1],
+        b[2] - rect[2],
+        b[3] - rect[3],
+    ]
+}
+
+fn matches(sub: &Sub, rect: [f64; 4]) -> bool {
+    let box_like = sub.is_rect || (sub.closed && sub.segments >= 3);
+    box_like
+        && margins(sub, rect)
+            .iter()
+            .all(|d| (-MARGIN_IN..=MARGIN_OUT).contains(d))
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Action {
+    Remove,
+    /// Ridisegna il riquadro nelle nuove coordinate (stesso stile di tratto e riempimento).
+    Resize([f64; 4]),
+}
+
+/// Applica `action` ai tracciati di `ops` che coincidono con `rect`. Restituisce quanti ne ha trovati.
+pub fn edit_ops(ops: &mut Vec<Operation>, rect: [f64; 4], action: Action) -> usize {
+    let paths = analyse(ops);
+    let mut remove = vec![false; ops.len()];
+    let mut replace: Vec<(usize, Operation)> = vec![];
+    let mut found = 0;
+    for p in &paths {
+        let hits: Vec<&Sub> = p.subs.iter().filter(|s| matches(s, rect)).collect();
+        if hits.is_empty() {
+            continue;
+        }
+        match action {
+            Action::Remove => {
+                for s in &hits {
+                    remove[s.start..s.end].iter_mut().for_each(|r| *r = true);
+                    found += 1;
+                }
+                if hits.len() == p.subs.len() {
+                    replace.push((p.paint, Operation::new("n", vec![])));
+                }
+            }
+            Action::Resize(new) => {
+                for s in hits {
+                    // coordinate locali: CTM con sola scala e traslazione
+                    if s.ctm[1].abs() > 1e-9
+                        || s.ctm[2].abs() > 1e-9
+                        || s.ctm[0].abs() < 1e-9
+                        || s.ctm[3].abs() < 1e-9
+                    {
+                        continue;
+                    }
+                    let (a, d, e, f) = (s.ctm[0], s.ctm[3], s.ctm[4], s.ctm[5]);
+                    // il riquadro mantiene il margine che aveva rispetto al campo
+                    let m = margins(s, rect);
+                    let target = [new[0] - m[0], new[1] - m[1], new[2] + m[2], new[3] + m[3]];
+                    let (lx1, lx2) = ((target[0] - e) / a, (target[2] - e) / a);
+                    let (ly1, ly2) = ((target[1] - f) / d, (target[3] - f) / d);
+                    let operands = [
+                        lx1.min(lx2),
+                        ly1.min(ly2),
+                        (lx2 - lx1).abs(),
+                        (ly2 - ly1).abs(),
+                    ]
+                    .iter()
+                    .map(|v| Object::Real(*v as f32))
+                    .collect();
+                    remove[s.start..s.end].iter_mut().for_each(|r| *r = true);
+                    replace.push((s.start, Operation::new("re", operands)));
+                    found += 1;
+                }
+            }
+        }
+    }
+    if found == 0 {
+        return 0;
+    }
+    let mut out = Vec::with_capacity(ops.len());
+    for (i, op) in ops.drain(..).enumerate() {
+        if let Some((_, r)) = replace.iter().find(|(idx, _)| *idx == i) {
+            out.push(r.clone());
+        } else if !remove[i] {
+            out.push(op);
+        }
+    }
+    *ops = out;
+    found
+}
+
+/// Come `edit_ops`, sul contenuto della pagina `page_id` del documento.
+pub fn edit_page(
+    doc: &mut Document,
+    page_id: ObjectId,
+    rect: [f64; 4],
+    action: Action,
+) -> Result<usize, lopdf::Error> {
+    let mut content = Content::decode(&doc.get_page_content(page_id))?;
+    let n = edit_ops(&mut content.operations, rect, action);
+    if n > 0 {
+        doc.change_page_content(page_id, content.encode()?)?;
+    }
+    Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn op(name: &str, v: &[f64]) -> Operation {
+        Operation::new(name, v.iter().map(|x| Object::Real(*x as f32)).collect())
+    }
+
+    fn names(ops: &[Operation]) -> Vec<&str> {
+        ops.iter().map(|o| o.operator.as_str()).collect()
+    }
+
+    #[test]
+    fn rimuove_un_rettangolo_e_lascia_gli_altri() {
+        let mut ops = vec![
+            op("re", &[10.0, 10.0, 100.0, 20.0]),
+            op("re", &[200.0, 10.0, 50.0, 20.0]),
+            op("S", &[]),
+        ];
+        assert_eq!(
+            edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove),
+            1
+        );
+        assert_eq!(names(&ops), ["re", "S"]);
+        assert_eq!(ops[0].operands[0], Object::Real(200.0));
+    }
+
+    #[test]
+    fn se_resta_solo_il_bordo_del_campo_il_tracciato_diventa_n() {
+        let mut ops = vec![op("re", &[10.0, 10.0, 100.0, 20.0]), op("S", &[])];
+        edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove);
+        assert_eq!(names(&ops), ["n"]);
+    }
+
+    #[test]
+    fn riconosce_un_percorso_chiuso_con_tolleranza() {
+        let mut ops = vec![
+            op("m", &[10.5, 10.0]),
+            op("l", &[110.0, 10.0]),
+            op("l", &[110.0, 30.5]),
+            op("l", &[10.0, 30.0]),
+            op("h", &[]),
+            op("S", &[]),
+        ];
+        assert_eq!(
+            edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove),
+            1
+        );
+        assert_eq!(names(&ops), ["n"]);
+    }
+
+    #[test]
+    fn una_linea_singola_non_e_un_riquadro() {
+        let mut ops = vec![
+            op("m", &[10.0, 10.0]),
+            op("l", &[110.0, 10.0]),
+            op("S", &[]),
+        ];
+        assert_eq!(
+            edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove),
+            0
+        );
+        assert_eq!(names(&ops), ["m", "l", "S"]);
+    }
+
+    #[test]
+    fn i_tracciati_di_ritaglio_non_si_toccano() {
+        let mut ops = vec![
+            op("re", &[10.0, 10.0, 100.0, 20.0]),
+            op("W*", &[]),
+            op("n", &[]),
+        ];
+        assert_eq!(
+            edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove),
+            0
+        );
+        assert_eq!(names(&ops), ["re", "W*", "n"]);
+    }
+
+    #[test]
+    fn tiene_conto_della_matrice_di_trasformazione() {
+        // cm: scala 2 e traslazione (5, 5): il rettangolo locale (0,0,50,10) diventa (5,5)-(105,25)
+        let mut ops = vec![
+            op("q", &[]),
+            op("cm", &[2.0, 0.0, 0.0, 2.0, 5.0, 5.0]),
+            op("re", &[0.0, 0.0, 50.0, 10.0]),
+            op("S", &[]),
+            op("Q", &[]),
+        ];
+        assert_eq!(
+            edit_ops(&mut ops, [5.0, 5.0, 105.0, 25.0], Action::Remove),
+            1
+        );
+    }
+
+    #[test]
+    fn riconosce_un_riquadro_con_margine_e_lo_mantiene_spostandolo() {
+        // riquadro 3 punti più grande del campo su ogni lato
+        let mut ops = vec![op("re", &[7.0, 7.0, 106.0, 26.0]), op("S", &[])];
+        assert_eq!(
+            edit_ops(
+                &mut ops,
+                [10.0, 10.0, 110.0, 30.0],
+                Action::Resize([50.0, 60.0, 150.0, 80.0])
+            ),
+            1
+        );
+        let v: Vec<f64> = ops[0].operands.iter().filter_map(num).collect();
+        assert_eq!(v, vec![47.0, 57.0, 106.0, 26.0]);
+        // un riquadro molto più grande (una cella) non è il bordo del campo
+        let mut ops = vec![op("re", &[0.0, 0.0, 300.0, 100.0]), op("S", &[])];
+        assert_eq!(
+            edit_ops(&mut ops, [10.0, 10.0, 110.0, 30.0], Action::Remove),
+            0
+        );
+    }
+
+    #[test]
+    fn ridisegna_il_riquadro_in_una_nuova_posizione() {
+        let mut ops = vec![
+            op("w", &[2.0]),
+            op("re", &[10.0, 10.0, 100.0, 20.0]),
+            op("S", &[]),
+        ];
+        assert_eq!(
+            edit_ops(
+                &mut ops,
+                [10.0, 10.0, 110.0, 30.0],
+                Action::Resize([50.0, 60.0, 200.0, 90.0])
+            ),
+            1
+        );
+        assert_eq!(names(&ops), ["w", "re", "S"]);
+        let v: Vec<f64> = ops[1].operands.iter().filter_map(num).collect();
+        assert_eq!(v, vec![50.0, 60.0, 150.0, 30.0]);
+    }
+}

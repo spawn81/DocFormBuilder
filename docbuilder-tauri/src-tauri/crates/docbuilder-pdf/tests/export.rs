@@ -297,8 +297,12 @@ fn rinomina_sposta_ed_elimina() {
             id: f.id.clone(),
             widget: None,
             rect: [10.0, 20.0, 110.0, 40.0],
+            border: true,
         },
-        FieldOp::Delete { id: g.id.clone() },
+        FieldOp::Delete {
+            id: g.id.clone(),
+            border: true,
+        },
     ]);
     let r = by_name(&doc, &new_name);
     assert!(r.required);
@@ -352,6 +356,7 @@ fn testo_e_campi_insieme() {
             page: 1,
             run: idx,
             text: "penali conseguenti a wky".into(),
+            fit_to: None,
         }],
         field_ops: vec![FieldOp::Value {
             id: f.id.clone(),

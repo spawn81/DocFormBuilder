@@ -13,6 +13,16 @@ const zoomText = computed(() => (editor.fit.value === 'custom' ? `${editor.zoom.
     <span>{{ zoomText }}</span>
     <span>{{ t('status.fields', { n: editor.fields.value.size }) }}</span>
     <span v-if="textCount">{{ textCount === 1 ? t('status.row_changed', { n: textCount }) : t('status.rows_changed', { n: textCount }) }}</span>
+    <span
+      v-if="editor.previewing.value"
+      class="flex items-center gap-1.5"
+    >
+      <UIcon
+        name="i-lucide-loader-circle"
+        class="size-3.5 animate-spin"
+      />
+      {{ t('status.preview') }}
+    </span>
     <span class="ms-auto flex items-center gap-1.5">
       <span
         v-if="editor.dirty.value"

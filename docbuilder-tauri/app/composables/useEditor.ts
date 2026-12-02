@@ -1,7 +1,9 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HistoryOp, Rect, TextCheck, TextRun } from '#shared/types/doc'
 import { PX_PER_PT, clampRect, normalize, round2 } from '~/utils/geometry'
+import type { Obstacle } from '~/utils/textFit'
 import { reduceFields, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
+import { planShift } from '~/utils/textFit'
 import { loadPdfjs } from '~/utils/pdfjs'
 import { errorMessage, useBackend } from './useBackend'
 
@@ -25,6 +27,7 @@ const savedCursor = ref(0)
 const runs = shallowRef(new Map<number, TextRun[]>())
 const checks = shallowRef(new Map<string, TextCheck>())
 const loading = ref(false)
+const previewing = ref(false)
 const tool = ref<Tool>('select')
 const drawKind = ref<FieldKind>('text')
 const zoom = ref(100)
@@ -33,6 +36,8 @@ const currentPage = ref(1)
 const scrollRequest = ref({ page: 1, tick: 0 })
 const selectedFieldId = ref<string | null>(null)
 const selectedRun = ref<{ page: number, run: number } | null>(null)
+const editingRun = ref<{ page: number, run: number } | null>(null)
+const deleteBorder = ref(true)
 const clipboard = shallowRef<Field | null>(null)
 const showFieldBoxes = ref(true)
 const gridSize = ref(0)
@@ -62,9 +67,15 @@ let loadingTask: { destroy: () => Promise<void> } | null = null
 let toast: ReturnType<typeof useToast> | null = null
 let coalesceKey: string | null = null
 let checkTimers = new Map<string, ReturnType<typeof setTimeout>>()
+let previewTimer: ReturnType<typeof setTimeout> | undefined
+let previewToken = 0
 
 function notify(title: string, description?: string, color: 'error' | 'success' | 'warning' | 'neutral' = 'neutral') {
   toast?.add({ title, description, color, duration: color === 'error' ? 8000 : 4000 })
+}
+
+function affectsPage(op: HistoryOp) {
+  return op.kind === 'text' || (op.kind === 'field' && (op.op.type === 'delete' || op.op.type === 'move'))
 }
 
 function push(op: HistoryOp, key?: string) {
@@ -82,6 +93,7 @@ function push(op: HistoryOp, key?: string) {
   coalesceKey = key ?? null
   history.value = h
   cursor.value = h.length
+  if (affectsPage(op)) schedulePreview()
 }
 
 function pushField(op: FieldOp, key?: string) {
@@ -93,6 +105,7 @@ function undo() {
   cursor.value -= 1
   coalesceKey = null
   revalidateSelection()
+  schedulePreview()
 }
 
 function redo() {
@@ -100,14 +113,49 @@ function redo() {
   cursor.value += 1
   coalesceKey = null
   revalidateSelection()
+  schedulePreview()
 }
 
 function revalidateSelection() {
   if (selectedFieldId.value && !fields.value.has(selectedFieldId.value)) selectedFieldId.value = null
 }
 
+// ---- anteprima fedele: il PDF reale con le modifiche, generato dal motore
+function schedulePreview() {
+  clearTimeout(previewTimer)
+  previewTimer = setTimeout(refreshPreview, 350)
+}
+
+async function refreshPreview() {
+  if (!info.value) return
+  const token = ++previewToken
+  previewing.value = true
+  try {
+    const bytes = await useBackend().previewDocument(exportRequest())
+    if (token !== previewToken) return
+    const lib = await loadPdfjs()
+    const task = lib.getDocument({ data: bytes, enableXfa: false })
+    const doc = await task.promise
+    if (token !== previewToken) {
+      await task.destroy()
+      return
+    }
+    const old = loadingTask
+    loadingTask = task
+    pdf.value = doc
+    await old?.destroy()
+  } catch (e) {
+    if (token === previewToken) notify(t('msg.preview_failed'), errorMessage(e), 'error')
+  } finally {
+    if (token === previewToken) previewing.value = false
+  }
+}
+
 // ---- documento
 function resetState() {
+  clearTimeout(previewTimer)
+  previewToken++
+  previewing.value = false
   history.value = []
   cursor.value = 0
   savedCursor.value = 0
@@ -181,14 +229,14 @@ const runKey = (page: number, run: number) => `${page}:${run}`
 const originalRunText = (page: number, run: number) => runs.value.get(page)?.find(r => r.index === run)?.text
 const effectiveRunText = (page: number, run: number) => textEdits.value.get(runKey(page, run))?.text ?? originalRunText(page, run) ?? ''
 
-function setRunText(page: number, run: number, text: string) {
+function setRunText(page: number, run: number, text: string, fitTo?: number) {
   const original = originalRunText(page, run)
-  if (effectiveRunText(page, run) === text) return
-  push({ kind: 'text', page, run, text }, `text:${page}:${run}`)
-  scheduleCheck(page, run, text, original)
+  if (effectiveRunText(page, run) === text && textEdits.value.get(runKey(page, run))?.fitTo === fitTo) return
+  push({ kind: 'text', page, run, text, fitTo }, `text:${page}:${run}`)
+  scheduleCheck(page, run, text, original, fitTo)
 }
 
-function scheduleCheck(page: number, run: number, text: string, original?: string) {
+function scheduleCheck(page: number, run: number, text: string, original?: string, fitTo?: number) {
   const key = runKey(page, run)
   clearTimeout(checkTimers.get(key))
   if (text === original) {
@@ -199,7 +247,7 @@ function scheduleCheck(page: number, run: number, text: string, original?: strin
   }
   checkTimers.set(key, setTimeout(async () => {
     try {
-      const c = await useBackend().checkTextEdit(page, run, text)
+      const c = await useBackend().checkTextEdit({ page, run, text, fitTo })
       const m = new Map(checks.value)
       m.set(key, c)
       checks.value = m
@@ -221,7 +269,7 @@ function moveWidget(id: string, widgetIndex: number, rect: Rect) {
 }
 
 function deleteField(id: string) {
-  pushField({ type: 'delete', id })
+  pushField({ type: 'delete', id, border: deleteBorder.value })
   if (selectedFieldId.value === id) selectedFieldId.value = null
 }
 
@@ -251,9 +299,61 @@ function addRadioChoice(fieldId: string, page: number, rect: Rect) {
   if (!f || f.kind !== 'radio') return
   // un nuovo widget richiede di ricreare il gruppo: si elimina e si ricrea con tutte le scelte
   const widgets = [...f.widgets.map(w => ({ page: w.page, rect: w.rect, exportValue: w.exportValue ?? null })), { page, rect: round2(normalize(rect)), exportValue: t('field.default_choice', { n: f.widgets.length + 1 }) }]
-  pushField({ type: 'delete', id: fieldId })
+  pushField({ type: 'delete', id: fieldId, border: false })
   const props: FieldPatch = { border: f.border ? [...f.border] : [0, 0, 0], value: typeof f.value === 'string' ? f.value : undefined }
   pushField({ type: 'add', field: { id: fieldId, name: f.name, kind: 'radio', widgets, props } })
+}
+
+// ---- collisioni del testo modificato con campi e altro testo
+function activeCollisions(page: number, run: number) {
+  const c = checks.value.get(runKey(page, run))
+  if (!c || !c.ok) return null
+  const end = c.x + c.naturalWidth
+  // le posizioni dei campi sono quelle attuali (possono essere già state spostate)
+  const items = c.collisions.flatMap((col) => {
+    if (col.kind !== 'field') return [col]
+    const w = col.id ? fields.value.get(col.id)?.widgets[col.widget ?? 0] : undefined
+    return w && w.rect[0] < end - 0.5 && w.rect[0] >= c.x + c.oldWidth - 2 ? [{ ...col, rect: w.rect }] : []
+  })
+  const left = items.length ? Math.min(...items.map(i => i.rect[0])) : null
+  const available = left === null ? null : Math.max(0, left - 2 - c.x)
+  // risolto: il testo è stato stretto e ora sta nello spazio libero
+  const resolved = c.fit !== null && available !== null && c.newWidth <= available + 1
+  return { check: c, items, available, resolved, fitPossible: available !== null && c.naturalWidth > 0 && available / c.naturalWidth >= 0.6 }
+}
+
+function fitRun(page: number, run: number) {
+  const a = activeCollisions(page, run)
+  if (a?.available) setRunText(page, run, effectiveRunText(page, run), a.available)
+}
+
+function unfitRun(page: number, run: number) {
+  setRunText(page, run, effectiveRunText(page, run), undefined)
+}
+
+/** Sposta a destra (restringendoli se serve) i campi coperti dal testo. Restituisce false se non c'è spazio. */
+function shiftFieldsForRun(page: number, run: number) {
+  const a = activeCollisions(page, run)
+  const size = pageSizes.value[page - 1]
+  if (!a || !size) return false
+  const targets = a.items.filter(i => i.kind === 'field' && i.id)
+  // ostacoli oltre il campo: altro testo della pagina e gli altri campi
+  const ids = new Set(targets.map(t => t.id))
+  const obstacles: Obstacle[] = []
+  for (const r of runs.value.get(page) ?? []) {
+    if (r.index !== run) obstacles.push({ x1: r.x, x2: r.x + r.width, y1: r.y - 0.22 * r.size, y2: r.y + 0.85 * r.size })
+  }
+  for (const f of fields.value.values()) {
+    if (ids.has(f.id)) continue
+    for (const w of f.widgets) if (w.page === page) obstacles.push({ x1: w.rect[0], x2: w.rect[2], y1: w.rect[1], y2: w.rect[3] })
+  }
+  const plan = planShift(targets.map(t => t.rect), a.check.x + a.check.naturalWidth, obstacles, size.w)
+  if (!plan) {
+    notify(t('msg.no_space'), undefined, 'warning')
+    return false
+  }
+  targets.forEach((tg, i) => moveWidget(tg.id!, tg.widget ?? 0, plan[i]!))
+  return true
 }
 
 function copyField(id: string | null = selectedFieldId.value) {
@@ -389,13 +489,13 @@ export function useEditor() {
   toast ??= useToast()
   return {
     // stato
-    info, pdf, pageSizes, loading, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
+    info, pdf, pageSizes, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
     showFieldBoxes, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
     openFromPath, openDialog, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
-    undo, redo, goToPage, selectField, setZoom, scale,
+    activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames
   }
 }

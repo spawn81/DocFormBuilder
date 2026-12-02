@@ -27,16 +27,22 @@ async function render() {
     if (mine !== token) return
     const dpr = window.devicePixelRatio || 1
     const vp = p.getViewport({ scale: props.scale })
-    el.width = Math.floor(vp.width * dpr)
-    el.height = Math.floor(vp.height * dpr)
+    // si disegna fuori schermo e poi si copia: nessun lampeggio quando l'anteprima si aggiorna
+    const off = document.createElement('canvas')
+    off.width = Math.floor(vp.width * dpr)
+    off.height = Math.floor(vp.height * dpr)
     task = p.render({
-      canvas: el,
+      canvas: off,
       viewport: vp,
       transform: dpr !== 1 ? [dpr, 0, 0, dpr, 0, 0] : undefined,
       annotationMode: lib.AnnotationMode.DISABLE
     })
     await task.promise
-    if (mine === token) rendered.value = true
+    if (mine !== token) return
+    el.width = off.width
+    el.height = off.height
+    el.getContext('2d')?.drawImage(off, 0, 0)
+    rendered.value = true
   } catch (e) {
     if ((e as Error)?.name !== 'RenderingCancelledException') console.error(e)
   }

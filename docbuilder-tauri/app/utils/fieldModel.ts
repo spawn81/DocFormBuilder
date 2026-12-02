@@ -79,7 +79,7 @@ export function reduceFields(base: Field[], history: HistoryOp[], count: number)
 
 export function reduceTextEdits(history: HistoryOp[], count: number): Map<string, TextEdit> {
   const m = new Map<string, TextEdit>()
-  for (const h of history.slice(0, count)) if (h.kind === 'text') m.set(`${h.page}:${h.run}`, { page: h.page, run: h.run, text: h.text })
+  for (const h of history.slice(0, count)) if (h.kind === 'text') m.set(`${h.page}:${h.run}`, { page: h.page, run: h.run, text: h.text, fitTo: h.fitTo })
   return m
 }
 

@@ -11,16 +11,19 @@ fn main() {
             page: 1,
             run: find("penali conseguenti"),
             text: "penali conseguenti a wky € dichiarazioni".into(),
+            fit_to: None,
         },
         Edit {
             page: 1,
             run: find("Istanza di"),
             text: "Istanza di iscrizione al".into(),
+            fit_to: None,
         },
         Edit {
             page: 1,
             run: find("All’Intendenza"),
             text: "All’Intendenza scolastica tedesca".into(),
+            fit_to: None,
         },
     ])
     .unwrap();

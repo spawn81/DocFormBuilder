@@ -7,6 +7,13 @@ const current = computed(() => editor.effectiveRunText(props.page, props.run))
 const meta = computed(() => editor.runs.value.get(props.page)?.find(r => r.index === props.run))
 const check = computed(() => editor.checks.value.get(`${props.page}:${props.run}`))
 const changed = computed(() => current.value !== original.value)
+const collisions = computed(() => editor.activeCollisions(props.page, props.run))
+const fitted = computed(() => editor.textEdits.value.get(`${props.page}:${props.run}`)?.fitTo !== undefined && check.value?.fit)
+const dismissed = ref('')
+const hasFieldCollision = computed(() => !!collisions.value?.items.some(i => i.kind === 'field'))
+const alertKey = computed(() => `${current.value}`)
+const showCollision = computed(() => !!collisions.value?.items.length && dismissed.value !== alertKey.value && !fitted.value)
+const names = computed(() => collisions.value?.items.map(i => (i.kind === 'field' ? t('run.collision_field', { name: i.name ?? '' }) : t('run.collision_text'))) ?? [])
 </script>
 
 <template>
@@ -60,6 +67,77 @@ const changed = computed(() => current.value !== original.value)
     </dl>
 
     <UAlert
+      v-if="showCollision"
+      color="warning"
+      variant="subtle"
+      icon="i-lucide-triangle-alert"
+      :title="t('run.collision_title')"
+    >
+      <template #description>
+        <ul class="list-disc ps-4">
+          <li
+            v-for="(n, i) in names"
+            :key="i"
+          >
+            {{ n }}
+          </li>
+        </ul>
+        <p
+          v-if="!collisions?.fitPossible"
+          class="mt-2"
+        >
+          {{ t('run.fit_impossible') }}
+        </p>
+      </template>
+      <template #actions>
+        <UTooltip :text="t('run.fit_hint')">
+          <UButton
+            :label="t('run.fit')"
+            size="xs"
+            :disabled="!collisions?.fitPossible"
+            @click="editor.fitRun(page, run)"
+          />
+        </UTooltip>
+        <UTooltip
+          v-if="hasFieldCollision"
+          :text="t('run.shift_hint')"
+        >
+          <UButton
+            :label="t('run.shift')"
+            size="xs"
+            color="neutral"
+            variant="outline"
+            @click="editor.shiftFieldsForRun(page, run)"
+          />
+        </UTooltip>
+        <UButton
+          :label="t('run.keep')"
+          size="xs"
+          color="neutral"
+          variant="ghost"
+          @click="dismissed = alertKey"
+        />
+      </template>
+    </UAlert>
+    <UAlert
+      v-if="fitted && check?.fit"
+      color="neutral"
+      variant="subtle"
+      icon="i-lucide-minimize-2"
+      :title="t('run.fitted', { w: Math.round(check.fit[0] * 100), s: Math.round(check.fit[1] * 100) })"
+    >
+      <template #actions>
+        <UButton
+          :label="t('run.unfit')"
+          size="xs"
+          color="neutral"
+          variant="outline"
+          @click="editor.unfitRun(page, run)"
+        />
+      </template>
+    </UAlert>
+
+    <UAlert
       v-if="check && !check.ok"
       color="error"
       variant="subtle"
@@ -75,15 +153,6 @@ const changed = computed(() => current.value !== original.value)
       :title="t('run.font_sostitutivo')"
       :description="t('run.alcuni_caratteri_non_esistono_nel_font')"
     />
-    <UAlert
-      v-if="check?.ok && check.overflow"
-      color="warning"
-      variant="subtle"
-      icon="i-lucide-triangle-alert"
-      :title="t('run.testo_piu_largo_dell_originale')"
-      :description="t('run.puo_sovrapporsi_al_contenuto_vicino_la')"
-    />
-
     <UButton
       v-if="changed"
       icon="i-lucide-rotate-ccw"

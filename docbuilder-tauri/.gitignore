@@ -27,5 +27,3 @@ logs
 src-tauri/target
 src-tauri/gen/schemas
 
-# Dati di prova generati per sviluppare la UI nel browser
-dev-fixtures/

@@ -87,14 +87,16 @@ export interface NewField {
 export type FieldOp
   = | { type: 'add', field: NewField }
     | { type: 'update', id: string, patch: FieldPatch }
-    | { type: 'move', id: string, widget?: number, rect: Rect }
-    | { type: 'delete', id: string }
+    | { type: 'move', id: string, widget?: number, rect: Rect, border?: boolean }
+    | { type: 'delete', id: string, border?: boolean }
     | { type: 'value', id: string, value: FieldValue }
 
 export interface TextEdit {
   page: number
   run: number
   text: string
+  /** larghezza disponibile in punti: il testo più largo viene stretto per entrarci */
+  fitTo?: number
 }
 
 export interface ExportRequest {
@@ -108,6 +110,23 @@ export interface TextCheck {
   usedFallback: boolean
   missing: string[]
   error: string | null
+  oldWidth: number
+  newWidth: number
+  naturalWidth: number
+  x: number
+  collisions: Collision[]
+  available: number | null
+  fitPossible: boolean
+  /** se il testo è stato stretto: [larghezza, corpo] come frazioni */
+  fit: [number, number] | null
+}
+
+export interface Collision {
+  kind: 'field' | 'text'
+  id: string | null
+  widget: number | null
+  name: string | null
+  rect: Rect
 }
 
 export interface ExportInfo {
@@ -118,7 +137,7 @@ export interface ExportInfo {
 
 /** Voce della cronologia: una modifica di testo o un'operazione sui campi */
 export type HistoryOp
-  = | { kind: 'text', page: number, run: number, text: string }
+  = | { kind: 'text', page: number, run: number, text: string, fitTo?: number }
     | { kind: 'field', op: FieldOp }
 
 export interface Project {

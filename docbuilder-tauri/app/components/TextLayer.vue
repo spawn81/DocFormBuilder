@@ -4,7 +4,7 @@ import { fontStyleOf } from '~/utils/geometry'
 
 const props = defineProps<{ page: number, scale: number, pageHeight: number }>()
 const editor = useEditor()
-const { tool, selectedRun } = editor
+const { tool, selectedRun, editingRun } = editor
 
 const runs = computed(() => editor.runs.value.get(props.page) ?? [])
 const hasEdits = computed(() => [...editor.textEdits.value.values()].some(e => e.page === props.page))
@@ -56,7 +56,7 @@ const isEdited = (r: TextRun) => {
 
 const warned = computed(() => edited.value.filter(r => warning(r)))
 
-const editing = computed(() => (selectedRun.value && selectedRun.value.page === props.page ? runs.value.find(r => r.index === selectedRun.value!.run) ?? null : null))
+const editing = computed(() => (editingRun.value && editingRun.value.page === props.page ? runs.value.find(r => r.index === editingRun.value!.run) ?? null : null))
 const draft = ref('')
 const input = ref<HTMLInputElement | null>(null)
 
@@ -72,17 +72,23 @@ function open(r: TextRun) {
   if (tool.value !== 'text') return
   editor.selectedFieldId.value = null
   selectedRun.value = { page: props.page, run: r.index }
+  editingRun.value = { page: props.page, run: r.index }
 }
 
 function commit() {
   const r = editing.value
   if (!r) return
-  editor.setRunText(props.page, r.index, draft.value)
-  selectedRun.value = null
+  if (draft.value !== editor.effectiveRunText(props.page, r.index)) editor.setRunText(props.page, r.index, draft.value)
+  editingRun.value = null
 }
 
 function cancel() {
-  selectedRun.value = null
+  editingRun.value = null
+}
+
+function select(r: TextRun) {
+  editor.selectedFieldId.value = null
+  selectedRun.value = { page: props.page, run: r.index }
 }
 
 function warning(r: TextRun) {
@@ -91,23 +97,14 @@ function warning(r: TextRun) {
   if (!c.ok) return { level: 'error', text: c.error ?? t('textlayer.not_applicable') }
   const parts = []
   if (c.usedFallback) parts.push(t('textlayer.warn_fallback'))
-  if (c.overflow) parts.push(t('textlayer.warn_overflow'))
+  const a = editor.activeCollisions(props.page, r.index)
+  if (a?.items.length && !a.resolved) parts.push(t('run.collision_title'))
   return parts.length ? { level: 'warning', text: parts.join(' ') } : null
 }
 </script>
 
 <template>
   <div class="pointer-events-none absolute inset-0 overflow-hidden">
-    <!-- anteprima delle righe modificate: copre il testo originale -->
-    <div
-      v-for="r in edited"
-      :key="`e${r.index}`"
-      class="pointer-events-none absolute bg-white whitespace-pre text-black"
-      :style="runStyle(r, editor.effectiveRunText(page, r.index))"
-    >
-      {{ editor.effectiveRunText(page, r.index) }}
-    </div>
-
     <template v-if="tool === 'text'">
       <button
         v-for="r in runs"
@@ -129,11 +126,18 @@ function warning(r: TextRun) {
       :style="{ left: `${Math.max(0, geometry(r).left - 18)}px`, top: `${geometry(r).top}px` }"
     >
       <UTooltip :text="warning(r)!.text">
-        <UIcon
-          :name="warning(r)!.level === 'error' ? 'i-lucide-circle-alert' : 'i-lucide-triangle-alert'"
-          class="size-4"
-          :class="warning(r)!.level === 'error' ? 'text-error' : 'text-warning'"
-        />
+        <button
+          type="button"
+          class="rounded-sm outline-none focus-visible:ring-2 focus-visible:ring-primary"
+          :aria-label="warning(r)!.text"
+          @click.stop="select(r)"
+        >
+          <UIcon
+            :name="warning(r)!.level === 'error' ? 'i-lucide-circle-alert' : 'i-lucide-triangle-alert'"
+            class="size-4"
+            :class="warning(r)!.level === 'error' ? 'text-error' : 'text-warning'"
+          />
+        </button>
       </UTooltip>
     </div>
 

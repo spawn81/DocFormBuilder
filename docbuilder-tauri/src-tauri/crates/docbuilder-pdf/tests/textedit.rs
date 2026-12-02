@@ -157,11 +157,13 @@ fn il_ripiego_e_riusabile_e_cumulabile() {
                 page: 1,
                 run: a,
                 text: "penali conseguenti a wky".into(),
+                fit_to: None,
             },
             Edit {
                 page: 1,
                 run: b,
                 text: "Per la seguente classe di concorso (€)".into(),
+                fit_to: None,
             },
         ])
         .unwrap();
@@ -216,4 +218,93 @@ fn modifica_su_altre_pagine() {
     let after = snapshot(&d, 4);
     assert!(after.values().any(|t| t.contains("Ateneo")));
     assert_eq!(changed(&before, &after), 1);
+}
+
+fn check(text: &str, fit_to: Option<f64>) -> docbuilder_pdf::session::TextCheck {
+    let doc = load();
+    let run = extract_runs(&doc, 1)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.text.starts_with("Luogo di nascita"))
+        .unwrap();
+    docbuilder_pdf::session::Session::check_text_edit(
+        doc,
+        &Edit {
+            page: 1,
+            run: run.index,
+            text: text.into(),
+            fit_to,
+        },
+    )
+}
+
+#[test]
+fn rileva_il_campo_coperto_dal_testo_allungato() {
+    let c = check("Luogo di nascita (comune, provincia e stato)", None);
+    assert!(c.ok && c.overflow);
+    let field = c
+        .collisions
+        .iter()
+        .find(|x| x.kind == "field")
+        .expect("il campo a destra viene coperto");
+    assert_eq!(field.name.as_deref(), Some("luogo_dinascita"));
+    let available = c.available.expect("spazio disponibile");
+    assert!(
+        available > 40.0 && available < c.new_width,
+        "{available} {}",
+        c.new_width
+    );
+    // un testo che non esce dallo spazio originale non ha collisioni
+    assert!(check("Luogo di nascita", None).collisions.is_empty());
+}
+
+#[test]
+fn restringe_il_testo_per_farlo_entrare_senza_coprire_il_campo() {
+    let long = "Luogo di nascita (comune)";
+    let natural = check(long, None);
+    let available = natural.available.unwrap();
+    assert!(natural.fit_possible, "{natural:?}");
+    let fitted = check(long, Some(available));
+    assert!(fitted.fit.is_some(), "doveva essere stretto");
+    assert!(
+        fitted.new_width <= available + 1.0,
+        "{} > {available}",
+        fitted.new_width
+    );
+    assert!(fitted.new_width < natural.new_width);
+
+    // nel PDF il testo è riscritto e le altre righe non si spostano
+    let doc = load();
+    let before = snapshot(&doc, 1);
+    let run = extract_runs(&doc, 1)
+        .unwrap()
+        .into_iter()
+        .find(|r| r.text.starts_with("Luogo di nascita"))
+        .unwrap();
+    let mut ed = TextEditor::new(doc);
+    ed.apply(&[Edit {
+        page: 1,
+        run: run.index,
+        text: long.into(),
+        fit_to: Some(available),
+    }])
+    .unwrap();
+    let doc = ed.finish().unwrap();
+    let mut bytes = vec![];
+    let mut d = doc;
+    d.save_to(&mut bytes).unwrap();
+    let doc = Document::load_mem(&bytes).unwrap();
+    let after = snapshot(&doc, 1);
+    assert!(
+        after
+            .values()
+            .any(|t| t.contains("Luogo di nascita (comune)"))
+    );
+    assert_eq!(changed(&before, &after), 1);
+}
+
+#[test]
+fn un_testo_che_entra_gia_non_viene_stretto() {
+    let c = check("Luogo di nascita", Some(500.0));
+    assert!(c.fit.is_none());
 }
