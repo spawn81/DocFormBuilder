@@ -4,6 +4,7 @@ use std::path::Path;
 const SAMPLE: &str = "tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf";
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn il_modulo_di_esempio_si_apre_con_e_senza_unione() {
     let on = Session::open(Path::new(SAMPLE), true).unwrap().info();
     let off = Session::open(Path::new(SAMPLE), false).unwrap().info();

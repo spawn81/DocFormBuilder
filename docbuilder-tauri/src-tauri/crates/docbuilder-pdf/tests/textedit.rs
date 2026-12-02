@@ -74,6 +74,7 @@ fn changed(before: &Snapshot, after: &Snapshot) -> usize {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn estrae_righe_leggibili() {
     let doc = load();
     let runs = extract_runs(&doc, 1).unwrap();
@@ -89,6 +90,7 @@ fn estrae_righe_leggibili() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn sostituisce_testo_rimuove_il_vecchio_e_non_tocca_il_resto() {
     let (doc, out, before) = edit(1, "penali conseguenti", |_| {
         "penali conseguenti a dichiarazioni false".into()
@@ -108,6 +110,7 @@ fn sostituisce_testo_rimuove_il_vecchio_e_non_tocca_il_resto() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn modifica_a_meta_riga_con_font_misti() {
     let (doc, _, before) = edit(1, "docente delle scuole", |t| {
         t.replacen("statale", "statali", 1)
@@ -119,6 +122,7 @@ fn modifica_a_meta_riga_con_font_misti() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn glifi_mancanti_usano_il_font_di_ripiego() {
     // 'w', 'k', 'y' e '€' non sono nel font grassetto della riga
     let (doc, out, before) = edit(1, "penali conseguenti", |_| {
@@ -145,6 +149,7 @@ fn glifi_mancanti_usano_il_font_di_ripiego() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn il_ripiego_e_riusabile_e_cumulabile() {
     // due modifiche sulla stessa pagina in un solo passaggio
     let doc = load();
@@ -178,6 +183,7 @@ fn il_ripiego_e_riusabile_e_cumulabile() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn carattere_assente_anche_dal_ripiego_da_errore() {
     let doc = load();
     let idx = find(&doc, 1, "penali conseguenti");
@@ -189,6 +195,7 @@ fn carattere_assente_anche_dal_ripiego_da_errore() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn segnala_overflow() {
     let (_, out, _) = edit(1, "penali conseguenti", |_| {
         "penali conseguenti a false dichiarazioni e tanto altro testo aggiunto".into()
@@ -198,6 +205,7 @@ fn segnala_overflow() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn nessuna_modifica_se_il_testo_e_uguale() {
     let (doc, out, before) = edit(1, "penali conseguenti", |t| t.to_string()).unwrap();
     assert!(!out.used_fallback);
@@ -205,6 +213,7 @@ fn nessuna_modifica_se_il_testo_e_uguale() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn modifica_su_altre_pagine() {
     // pagina 4: etichette degli esami
     let doc = load();
@@ -239,6 +248,7 @@ fn check(text: &str, fit_to: Option<f64>) -> docbuilder_pdf::session::TextCheck 
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn rileva_il_campo_coperto_dal_testo_allungato() {
     let c = check("Luogo di nascita (comune, provincia e stato)", None);
     assert!(c.ok && c.overflow);
@@ -259,6 +269,7 @@ fn rileva_il_campo_coperto_dal_testo_allungato() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn restringe_il_testo_per_farlo_entrare_senza_coprire_il_campo() {
     let long = "Luogo di nascita (comune)";
     let natural = check(long, None);
@@ -304,6 +315,7 @@ fn restringe_il_testo_per_farlo_entrare_senza_coprire_il_campo() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn un_testo_che_entra_gia_non_viene_stretto() {
     let c = check("Luogo di nascita", Some(500.0));
     assert!(c.fit.is_none());

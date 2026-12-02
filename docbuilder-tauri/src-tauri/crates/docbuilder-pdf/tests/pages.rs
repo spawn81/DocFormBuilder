@@ -184,6 +184,7 @@ fn eliminare_una_pagina_toglie_i_suoi_campi() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn campo_aggiunto_su_una_pagina_poi_eliminata_non_lascia_tracce() {
     let mut r = req(vec![spec(1, Some(1))]);
     // la chiave 7 non è nell'elenco: la pagina è stata eliminata dopo aver aggiunto il campo
@@ -196,6 +197,7 @@ fn campo_aggiunto_su_una_pagina_poi_eliminata_non_lascia_tracce() {
 const SAMPLE: &str = "tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf";
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn sul_modulo_di_esempio_elimina_riordina_e_duplica() {
     let doc = Document::load(SAMPLE).unwrap();
     let before = list_fields(&doc);

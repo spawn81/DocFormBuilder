@@ -9,6 +9,7 @@ const FILE: &str = concat!(
 );
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn il_json_del_frontend_viene_accettato_ed_applicato() {
     let doc = Document::load(FILE).unwrap();
     let first_text = list_fields(&doc)

@@ -117,3 +117,9 @@ Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json
 ## Licenze
 
 I font Liberation (SIL OFL 1.1) sono in `docbuilder-tauri/src-tauri/crates/docbuilder-pdf/fonts/`.
+
+## Test con il PDF di esempio
+
+I PDF usati come esempio non sono nel repository (`*.pdf` è in `.gitignore`). Per eseguire i test che li usano, copia il modulo in
+`docbuilder-tauri/src-tauri/crates/docbuilder-pdf/tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf`.
+Senza il file quei test risultano ignorati e gli altri passano.

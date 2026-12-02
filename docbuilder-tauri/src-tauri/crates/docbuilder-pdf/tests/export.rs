@@ -77,6 +77,7 @@ fn new_field(id: &str, name: &str, kind: FieldKind, widgets: Vec<NewWidget>) -> 
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn senza_modifiche_il_documento_resta_equivalente() {
     let doc = run(ExportRequest::default());
     assert_eq!(doc.get_pages().len(), 32);
@@ -101,6 +102,7 @@ fn senza_modifiche_il_documento_resta_equivalente() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn imposta_valore_di_testo() {
     let f = first_of(&load(), FieldKind::Text);
     let doc = ops(vec![FieldOp::Value {
@@ -117,6 +119,7 @@ fn imposta_valore_di_testo() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn campo_a_caselle_scrive_un_carattere_per_casella() {
     let f = first_of(&load(), FieldKind::Comb);
     let doc = ops(vec![FieldOp::Value {
@@ -131,6 +134,7 @@ fn campo_a_caselle_scrive_un_carattere_per_casella() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn checkbox_e_radio() {
     let d = load();
     let c = first_of(&d, FieldKind::Checkbox);
@@ -176,6 +180,7 @@ fn checkbox_e_radio() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn aggiunge_campi_di_ogni_tipo() {
     let doc = ops(vec![
         new_field("n1", "nuovo.testo", FieldKind::Text, vec![rect(5)]),
@@ -241,6 +246,7 @@ fn aggiunge_campi_di_ogni_tipo() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn nomi_duplicati_e_non_validi_sono_rifiutati() {
     let existing = first_of(&load(), FieldKind::Text).name;
     let e = export(
@@ -270,6 +276,7 @@ fn nomi_duplicati_e_non_validi_sono_rifiutati() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn rinomina_sposta_ed_elimina() {
     let d = load();
     let f = first_of(&d, FieldKind::Text);
@@ -318,6 +325,7 @@ fn rinomina_sposta_ed_elimina() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn cambiare_il_percorso_del_nome_non_e_supportato() {
     let f = list_fields(&load())
         .into_iter()
@@ -343,6 +351,7 @@ fn cambiare_il_percorso_del_nome_non_e_supportato() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn testo_e_campi_insieme() {
     let d = load();
     let idx = extract_runs(&d, 1)
@@ -382,6 +391,7 @@ fn testo_e_campi_insieme() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn rimuove_xfa() {
     let mut doc = load();
     assert!(!has_xfa(&doc));

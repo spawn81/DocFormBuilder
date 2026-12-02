@@ -1,1 +1,4 @@
 .DS_Store
+
+# PDF di esempio: restano solo sul disco, mai nel repository
+*.pdf

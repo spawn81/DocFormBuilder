@@ -9,6 +9,7 @@ const FILE: &str = concat!(
 );
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn quanti_campi_hanno_un_riquadro_riconosciuto() {
     let mut doc = Document::load(FILE).unwrap();
     let pages = doc.get_pages();
@@ -80,6 +81,7 @@ fn run(doc: Document, ops: Vec<FieldOp>) -> Document {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn eliminare_un_campo_elimina_anche_il_riquadro() {
     let doc = Document::load(FILE).unwrap();
     let f = field_with_border(&doc);
@@ -112,6 +114,7 @@ fn eliminare_un_campo_elimina_anche_il_riquadro() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn spostare_un_campo_sposta_il_riquadro_con_lo_stesso_margine() {
     let doc = Document::load(FILE).unwrap();
     let f = field_with_border(&doc);
@@ -143,6 +146,7 @@ fn spostare_un_campo_sposta_il_riquadro_con_lo_stesso_margine() {
 }
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn i_campi_nuovi_non_toccano_il_contenuto_della_pagina() {
     use docbuilder_pdf::export::{NewField, NewWidget};
     let doc = Document::load(FILE).unwrap();

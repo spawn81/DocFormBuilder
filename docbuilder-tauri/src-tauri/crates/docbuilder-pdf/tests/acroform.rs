@@ -8,6 +8,7 @@ const FILE: &str = concat!(
 );
 
 #[test]
+#[cfg_attr(not(has_sample), ignore = "manca il PDF di esempio")]
 fn legge_tutti_i_campi_del_documento_di_esempio() {
     let doc = Document::load(FILE).unwrap();
     let fields = list_fields(&doc);
