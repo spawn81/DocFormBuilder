@@ -27,7 +27,7 @@ onBeforeUnmount(() => observer?.disconnect())
 watch([visible, () => editor.pdf.value], async () => {
   const pdf = editor.pdf.value
   const el = canvas.value
-  if (!visible.value || !pdf || !el) return
+  if (!visible.value || !pdf || !el || props.page > pdf.numPages) return
   const lib = await loadPdfjs()
   const p = await pdf.getPage(props.page)
   const dpr = window.devicePixelRatio || 1

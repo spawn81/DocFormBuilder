@@ -84,3 +84,14 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 
 ## 11. Verifica finale
 - [x] 11.1 Eseguire tutti i criteri A1-A9 con il documento di esempio e registrare l'esito.
+
+## 12. Seconda fase: anteprima fedele, bordi, testo più lungo, PDF da zero
+- [x] 12.1 Anteprima fedele: il motore genera il PDF reale a ogni modifica (`preview_document`), al posto dei riquadri approssimati.
+- [x] 12.2 `Session` condivisa tra l'app e `examples/dev_server.rs` (motore vero nel browser per provare l'interfaccia).
+- [x] 12.3 Bordi: eliminare, spostare e ridimensionare un campo segue il riquadro disegnato nella pagina (`borders.rs`). Interruttore "Elimina anche il riquadro".
+- [x] 12.4 Testo più lungo: rileva i campi e il testo coperti (`collisions`), propone Adatta (Tz fino al 75%, corpo fino all'80%), Sposta i campi (restringendoli se serve) o Lascia così.
+- [x] 12.5 PDF da zero: nuovo documento (formato, orientamento, pagine), casella di testo libera, linea, rettangolo, intestazione e piè di pagina con segnaposto, aggiunta di pagine in fondo.
+- [x] 12.6 Progetti `.dbproj` con elementi, intestazione, pagine e documento vuoto.
+- [ ] 12.7 Eliminare, duplicare e riordinare le pagine (richiede un identificativo stabile per pagina: oggi le operazioni usano il numero).
+- [ ] 12.8 Font di sistema e Liberation Mono per il testo libero.
+- [ ] 12.9 Pagine ruotate, PDF con password, firme (vedi piano).

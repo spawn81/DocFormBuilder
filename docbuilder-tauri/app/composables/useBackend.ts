@@ -4,6 +4,7 @@ export interface Backend {
   readonly native: boolean
   pickPdf(): Promise<string | null>
   openDocument(path: string): Promise<DocInfo>
+  newDocument(width: number, height: number, pages: number): Promise<DocInfo>
   documentBytes(): Promise<Uint8Array>
   textRuns(page: number): Promise<TextRun[]>
   checkTextEdit(edit: TextEdit): Promise<TextCheck>
@@ -38,6 +39,7 @@ function tauriBackend(): Backend {
       return typeof r === 'string' ? r : null
     },
     openDocument: path => call<DocInfo>('open_document', { path }),
+    newDocument: (width, height, pages) => call<DocInfo>('new_document', { width, height, pages }),
     async documentBytes() {
       return new Uint8Array(await call<ArrayBuffer>('document_bytes'))
     },
@@ -96,6 +98,7 @@ function browserBackend(): Backend {
     native: false,
     pickPdf: async () => '/esempio/modulo.pdf',
     openDocument: async () => (await post('/open')).json(),
+    newDocument: async (width, height, pages) => (await post('/new', { width, height, pages })).json(),
     documentBytes: async () => new Uint8Array(await (await fetch(`${base}/bytes`)).arrayBuffer()),
     textRuns: async page => (await post('/runs', { page })).json(),
     checkTextEdit: async edit => (await post('/check', { edit })).json(),

@@ -71,6 +71,7 @@ watch(editing, async (r) => {
 function open(r: TextRun) {
   if (tool.value !== 'text') return
   editor.selectedFieldId.value = null
+  editor.selectedItemId.value = null
   selectedRun.value = { page: props.page, run: r.index }
   editingRun.value = { page: props.page, run: r.index }
 }

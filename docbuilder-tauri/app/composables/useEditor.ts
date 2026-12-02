@@ -1,13 +1,13 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HistoryOp, Rect, TextCheck, TextRun } from '#shared/types/doc'
+import type { ContentItem, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
 import { PX_PER_PT, clampRect, normalize, round2 } from '~/utils/geometry'
 import type { Obstacle } from '~/utils/textFit'
-import { reduceFields, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
+import { historyFromRequest, reduceExtraPages, reduceFields, reduceHeaderFooter, reduceItems, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
 import { planShift } from '~/utils/textFit'
 import { loadPdfjs } from '~/utils/pdfjs'
 import { errorMessage, useBackend } from './useBackend'
 
-export type Tool = 'select' | 'text' | 'fill' | 'draw'
+export type Tool = 'select' | 'text' | 'fill' | 'draw' | 'textbox' | 'line' | 'rect'
 export type FitMode = 'custom' | 'width' | 'page'
 
 export interface PlacedWidget {
@@ -20,7 +20,8 @@ const MAX_HISTORY = 5000
 // ---- stato condiviso (l'app gira solo lato client)
 const info = shallowRef<DocInfo | null>(null)
 const pdf = shallowRef<PDFDocumentProxy | null>(null)
-const pageSizes = shallowRef<{ w: number, h: number }[]>([])
+const baseSizes = shallowRef<{ w: number, h: number }[]>([])
+const blankSpec = ref<{ width: number, height: number, pages: number } | null>(null)
 const history = shallowRef<HistoryOp[]>([])
 const cursor = ref(0)
 const savedCursor = ref(0)
@@ -38,11 +39,24 @@ const selectedFieldId = ref<string | null>(null)
 const selectedRun = ref<{ page: number, run: number } | null>(null)
 const editingRun = ref<{ page: number, run: number } | null>(null)
 const deleteBorder = ref(true)
+const dialogs = reactive({ newDocument: false, headerFooter: false })
 const clipboard = shallowRef<Field | null>(null)
 const showFieldBoxes = ref(true)
 const gridSize = ref(0)
 const pageScaleNow = ref(PX_PER_PT)
 
+const extraPages = computed(() => reduceExtraPages(history.value, cursor.value))
+const pageSizes = computed(() => [...baseSizes.value, ...extraPages.value.map(p => ({ w: p.width, h: p.height }))])
+const pageCount = computed(() => baseSizes.value.length + extraPages.value.length)
+const items = computed(() => reduceItems(history.value, cursor.value))
+const headerFooter = computed(() => reduceHeaderFooter(history.value, cursor.value))
+const selectedItemId = ref<string | null>(null)
+const selectedItem = computed(() => items.value.find(i => i.id === selectedItemId.value) ?? null)
+const itemsByPage = computed(() => {
+  const m = new Map<number, ContentItem[]>()
+  for (const i of items.value) m.set(i.page, [...(m.get(i.page) ?? []), i])
+  return m
+})
 const fields = computed(() => (info.value ? reduceFields(info.value.fields, history.value, cursor.value) : new Map<string, Field>()))
 const textEdits = computed(() => reduceTextEdits(history.value, cursor.value))
 const dirty = computed(() => cursor.value !== savedCursor.value)
@@ -75,7 +89,7 @@ function notify(title: string, description?: string, color: 'error' | 'success' 
 }
 
 function affectsPage(op: HistoryOp) {
-  return op.kind === 'text' || (op.kind === 'field' && (op.op.type === 'delete' || op.op.type === 'move'))
+  return op.kind !== 'field' || op.op.type === 'delete' || op.op.type === 'move'
 }
 
 function push(op: HistoryOp, key?: string) {
@@ -118,6 +132,7 @@ function redo() {
 
 function revalidateSelection() {
   if (selectedFieldId.value && !fields.value.has(selectedFieldId.value)) selectedFieldId.value = null
+  if (selectedItemId.value && !items.value.some(i => i.id === selectedItemId.value)) selectedItemId.value = null
 }
 
 // ---- anteprima fedele: il PDF reale con le modifiche, generato dal motore
@@ -163,17 +178,19 @@ function resetState() {
   checks.value = new Map()
   selectedFieldId.value = null
   selectedRun.value = null
+  selectedItemId.value = null
   currentPage.value = 1
   coalesceKey = null
   for (const t of checkTimers.values()) clearTimeout(t)
   checkTimers = new Map()
 }
 
-async function openFromPath(path: string) {
+/** Carica un documento (aperto da file o creato) nella sessione di lavoro e nell'anteprima. */
+async function load(getInfo: () => Promise<DocInfo>, blank: { width: number, height: number, pages: number } | null = null) {
   const backend = useBackend()
   loading.value = true
   try {
-    const d = await backend.openDocument(path)
+    const d = await getInfo()
     const bytes = await backend.documentBytes()
     const lib = await loadPdfjs()
     const task = lib.getDocument({ data: bytes, enableXfa: false })
@@ -188,7 +205,8 @@ async function openFromPath(path: string) {
     resetState()
     info.value = d
     pdf.value = doc
-    pageSizes.value = sizes
+    baseSizes.value = sizes
+    blankSpec.value = blank
     tool.value = 'select'
     if (d.hasXfa) notify(t('msg.xfa_title'), t('msg.xfa_text'), 'warning')
     return true
@@ -198,6 +216,14 @@ async function openFromPath(path: string) {
   } finally {
     loading.value = false
   }
+}
+
+const openFromPath = (path: string) => load(() => useBackend().openDocument(path))
+
+/** Crea un documento vuoto (dopo aver chiesto conferma se ci sono modifiche non salvate). */
+async function newDocument(spec: { width: number, height: number, pages: number }) {
+  if (!(await confirmDiscard())) return false
+  return load(() => useBackend().newDocument(spec.width, spec.height, spec.pages), spec)
 }
 
 async function openDialog() {
@@ -356,6 +382,64 @@ function shiftFieldsForRun(page: number, run: number) {
   return true
 }
 
+// ---- testo libero, linee, rettangoli, intestazione e pagine
+function pushItem(op: ItemOp, key?: string) {
+  push({ kind: 'item', op }, key)
+}
+
+let itemSeq = 0
+const newItemId = () => `i${Date.now().toString(36)}${(itemSeq++).toString(36)}`
+
+function addItem(item: ContentItem) {
+  pushItem({ type: 'add', item })
+  selectedItemId.value = item.id
+  selectedFieldId.value = null
+  selectedRun.value = null
+}
+
+function addTextBox(page: number, rect: Rect) {
+  addItem({ type: 'text', id: newItemId(), page, rect: round2(normalize(rect)), text: t('item.default_text'), family: 'sans', bold: false, italic: false, size: 12, color: [0, 0, 0], align: 0 })
+}
+
+function addLine(page: number, x1: number, y1: number, x2: number, y2: number) {
+  addItem({ type: 'line', id: newItemId(), page, x1, y1, x2, y2, width: 1, color: [0, 0, 0], dashed: false })
+}
+
+function addRect(page: number, rect: Rect) {
+  addItem({ type: 'rect', id: newItemId(), page, rect: round2(normalize(rect)), width: 1, stroke: [0, 0, 0], fill: null })
+}
+
+function updateItem(id: string, patch: Partial<ContentItem>) {
+  pushItem({ type: 'update', id, patch }, `item:${id}:${Object.keys(patch).sort().join(',')}`)
+}
+
+function deleteItem(id: string) {
+  pushItem({ type: 'delete', id })
+  if (selectedItemId.value === id) selectedItemId.value = null
+}
+
+function selectItem(id: string | null) {
+  selectedItemId.value = id
+  if (id) {
+    selectedFieldId.value = null
+    selectedRun.value = null
+    const page = items.value.find(i => i.id === id)?.page
+    if (page && page !== currentPage.value) goToPage(page)
+  }
+}
+
+function setHeaderFooter(value: HeaderFooter | null) {
+  push({ kind: 'headerFooter', value })
+}
+
+/** Aggiunge una pagina bianca in fondo, grande come l'ultima. */
+function addPage(size?: PageSize) {
+  const last = pageSizes.value.at(-1)
+  const s = size ?? (last ? { width: last.w, height: last.h } : { width: 595.28, height: 841.89 })
+  push({ kind: 'page', size: s })
+  goToPage(pageCount.value)
+}
+
 function copyField(id: string | null = selectedFieldId.value) {
   const f = id ? fields.value.get(id) : null
   if (f) clipboard.value = structuredClone(f)
@@ -397,14 +481,17 @@ function duplicateField(id: string | null = selectedFieldId.value) {
 
 // ---- navigazione
 function goToPage(page: number) {
-  const p = Math.min(Math.max(1, page), info.value?.pages ?? 1)
+  const p = Math.min(Math.max(1, page), pageCount.value || 1)
   currentPage.value = p
   scrollRequest.value = { page: p, tick: scrollRequest.value.tick + 1 }
 }
 
 function selectField(id: string | null) {
   selectedFieldId.value = id
-  if (id) selectedRun.value = null
+  if (id) {
+    selectedRun.value = null
+    selectedItemId.value = null
+  }
   const f = id ? fields.value.get(id) : null
   const w = f?.widgets[0]
   if (w && w.page !== currentPage.value) goToPage(w.page)
@@ -456,7 +543,7 @@ async function saveProject() {
   try {
     const path = await backend.pickProjectSave(`${d.name.replace(/\.pdf$/i, '')}.dbproj`)
     if (!path) return
-    await backend.saveProject(path, { version: 1, sourcePath: d.path, edits: exportRequest() })
+    await backend.saveProject(path, { version: 1, sourcePath: d.path, blank: blankSpec.value, edits: exportRequest() })
     savedCursor.value = cursor.value
     notify(t('msg.project_saved'), path, 'success')
   } catch (e) {
@@ -471,15 +558,16 @@ async function openProject() {
     const path = await backend.pickProjectOpen()
     if (!path) return
     const p = await backend.loadProject(path)
-    if (!(await openFromPath(p.sourcePath))) return
-    const ops: HistoryOp[] = [
-      ...p.edits.fieldOps.map(op => ({ kind: 'field', op }) as HistoryOp),
-      ...p.edits.textEdits.map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text }) as HistoryOp)
-    ]
+    const opened = p.blank
+      ? await load(() => backend.newDocument(p.blank!.width, p.blank!.height, p.blank!.pages), p.blank)
+      : await openFromPath(p.sourcePath)
+    if (!opened) return
+    const ops = historyFromRequest(p.edits)
     history.value = ops
     cursor.value = ops.length
     savedCursor.value = ops.length
     for (const t of p.edits.textEdits) await loadRuns(t.page)
+    if (ops.length) schedulePreview()
   } catch (e) {
     notify(t('msg.project_open_failed'), errorMessage(e), 'error')
   }
@@ -489,11 +577,11 @@ export function useEditor() {
   toast ??= useToast()
   return {
     // stato
-    info, pdf, pageSizes, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
+    info, pdf, dialogs, pageSizes, pageCount, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
     showFieldBoxes, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
-    openFromPath, openDialog, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
+    openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
     activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames

@@ -94,6 +94,7 @@ fn main() {
         &ExportRequest {
             text_edits: vec![],
             field_ops: ops,
+            ..Default::default()
         },
     )
     .unwrap();

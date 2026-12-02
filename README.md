@@ -34,6 +34,9 @@ I file non sono firmati. Alla prima apertura:
 | Modifica testo | `T` | Clic su una riga del documento per riscriverla. |
 | Compila | `F` | Inserisce i valori direttamente nei campi. |
 | Nuovo campo | menu | Trascina sulla pagina: testo, multilinea, caselle, casella di controllo, scelta singola, menu, elenco. |
+| Inserisci | menu | Casella di testo libera, linea, rettangolo (trascina sulla pagina). |
+| Pagina | menu | Aggiungi una pagina in fondo; intestazione e piè di pagina con `{page}`, `{pages}`, `{date}`, `{title}`. |
+| Nuovo | pulsante | Crea un PDF da zero: formato (A4, A5, A3, Lettera, Legal), orientamento, numero di pagine. |
 
 Scorciatoie: `Ctrl/⌘+Z` annulla, `Ctrl/⌘+Shift+Z` ripristina, `Ctrl/⌘+E` esporta, `Ctrl/⌘+S` salva il progetto (`.dbproj`),
 `Ctrl/⌘+C/V/D` copia, incolla, duplica un campo, `Canc` elimina, frecce spostano (`Maiusc` = 10 punti), `Alt` durante il trascinamento disattiva le guide.
@@ -49,7 +52,10 @@ sovrapporsi al contenuto vicino e viene segnalato.
 ## Limiti noti
 
 - Non gestisce PDF protetti da password, firme digitali, scansioni (nessun OCR) né pagine ruotate.
-- La modifica del testo è per riga, non per paragrafo, e non riflusso la pagina.
+- La modifica del testo è per riga, non per paragrafo, e non riflusso la pagina. Se il testo allungato copre un campo o altro testo, l'app propone di adattarlo (stringe fino al 75% della larghezza e all'80% del corpo) o di spostare i campi.
+- Le pagine si possono aggiungere solo in fondo: eliminare, duplicare e riordinare non è ancora possibile.
+- Il testo libero usa Liberation Sans e Serif (niente font di sistema).
+- I riquadri disegnati nella pagina si seguono (eliminazione e spostamento del campo) solo se sono rettangoli o percorsi chiusi che racchiudono il campo con un margine fino a 5 punti.
 - Il font sostitutivo di Arial Narrow è Liberation Sans compressa all'82%: molto simile, non identico.
 - pdf.js non incorpora i font standard né le mappe dei caratteri CJK: PDF senza font incorporati o con codifiche orientali possono apparire diversi nell'anteprima.
 - Le modifiche di testo hanno un'anteprima approssimata sullo schermo. Il risultato esatto è nel PDF esportato.
@@ -72,13 +78,18 @@ Nuxt è fissato alla 4.4.8: le versioni 4.5+ richiedono Node ≥ 22.19.
 
 ### Interfaccia nel browser
 
-Per lavorare sull'interfaccia senza avviare Tauri:
+Per lavorare sull'interfaccia senza avviare Tauri, con il motore PDF vero:
 
 ```bash
-cargo run -p docbuilder-pdf --example dump_fixture --manifest-path src-tauri/Cargo.toml -- \
-  "src-tauri/crates/docbuilder-pdf/tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf" dev-fixtures
-pnpm dev              # poi apri http://127.0.0.1:3000/?demo
+# terminale 1: motore PDF sul localhost (porta 8787)
+cd docbuilder-tauri/src-tauri
+cargo run -p docbuilder-pdf --example dev_server -- "crates/docbuilder-pdf/tests/Modulo iscrizione concorso PNRR3 2025 - secondaria.pdf"
+
+# terminale 2: interfaccia, poi apri http://127.0.0.1:3000/?demo
+cd docbuilder-tauri && pnpm dev
 ```
+
+Senza `?demo` si parte dalla schermata iniziale (Nuovo documento / Apri). Salvataggio ed esportazione funzionano solo nell'app desktop.
 
 ### Struttura
 

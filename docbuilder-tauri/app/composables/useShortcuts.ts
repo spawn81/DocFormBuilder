@@ -59,7 +59,11 @@ export function useShortcuts() {
     if (e.key === 'Escape') {
       editor.selectedFieldId.value = null
       editor.selectedRun.value = null
+      editor.selectedItemId.value = null
       editor.tool.value = 'select'
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedItemId.value) {
+      e.preventDefault()
+      editor.deleteItem(editor.selectedItemId.value)
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedFieldId.value) {
       e.preventDefault()
       editor.deleteField(editor.selectedFieldId.value)

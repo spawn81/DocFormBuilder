@@ -3,8 +3,8 @@ const editor = useEditor()
 const tab = ref<'props' | 'fields'>('props')
 const items = computed(() => [{ label: t('inspector.tab_props'), value: 'props' }, { label: t('inspector.tab_fields'), value: 'fields' }])
 
-watch(() => [editor.selectedFieldId.value, editor.selectedRun.value], () => {
-  if (editor.selectedFieldId.value || editor.selectedRun.value) tab.value = 'props'
+watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.selectedItemId.value], () => {
+  if (editor.selectedFieldId.value || editor.selectedRun.value || editor.selectedItemId.value) tab.value = 'props'
 })
 </script>
 
@@ -24,8 +24,13 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value], () => {
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto">
       <template v-if="tab === 'props'">
+        <ItemProperties
+          v-if="editor.selectedItem.value"
+          :key="editor.selectedItem.value.id"
+          :item="editor.selectedItem.value"
+        />
         <FieldProperties
-          v-if="editor.selectedField.value"
+          v-else-if="editor.selectedField.value"
           :key="editor.selectedField.value.id"
           :field="editor.selectedField.value"
         />

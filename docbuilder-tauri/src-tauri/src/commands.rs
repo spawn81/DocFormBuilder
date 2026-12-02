@@ -40,6 +40,26 @@ pub async fn open_document(state: State<'_, AppState>, path: String) -> CmdResul
     Ok(info)
 }
 
+/// Crea un documento vuoto. Le dimensioni sono in punti (1 pt = 1/72 di pollice).
+#[tauri::command]
+pub async fn new_document(
+    state: State<'_, AppState>,
+    width: f64,
+    height: f64,
+    pages: u32,
+) -> CmdResult<DocInfo> {
+    if !(36.0..=14_400.0).contains(&width) || !(36.0..=14_400.0).contains(&height) {
+        return Err("Dimensioni della pagina non valide.".into());
+    }
+    let session = Session::new_blank(&vec![(width, height); pages as usize])?;
+    let info = session.info();
+    *state
+        .session
+        .lock()
+        .map_err(|_| "Stato interno non disponibile.".to_string())? = Some(session);
+    Ok(info)
+}
+
 /// Byte del PDF aperto, in binario (senza passare da JSON).
 #[tauri::command]
 pub fn document_bytes(state: State<'_, AppState>) -> CmdResult<tauri::ipc::Response> {
@@ -119,6 +139,9 @@ pub async fn export_document(
 pub struct Project {
     pub version: u32,
     pub source_path: String,
+    /// se il progetto parte da un documento vuoto: dimensioni e numero di pagine
+    #[serde(default)]
+    pub blank: Option<serde_json::Value>,
     pub edits: serde_json::Value,
 }
 

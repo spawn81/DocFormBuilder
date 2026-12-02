@@ -101,6 +101,21 @@ impl Session {
         })
     }
 
+    /// Documento nuovo con pagine bianche, non ancora salvato.
+    pub fn new_blank(sizes: &[(f64, f64)]) -> Result<Self, String> {
+        if sizes.is_empty() || sizes.len() > 500 {
+            return Err("Il numero di pagine deve essere tra 1 e 500.".into());
+        }
+        let mut doc = crate::create::blank_document(sizes).map_err(|e| e.to_string())?;
+        let mut bytes = Vec::new();
+        doc.save_to(&mut bytes).map_err(|e| e.to_string())?;
+        Ok(Self {
+            path: PathBuf::from("Nuovo documento.pdf"),
+            bytes: Arc::new(bytes),
+            doc,
+        })
+    }
+
     pub fn info(&self) -> DocInfo {
         DocInfo {
             path: self.path.to_string_lossy().into_owned(),

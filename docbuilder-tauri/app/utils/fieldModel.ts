@@ -1,6 +1,6 @@
 import type { MessageKey } from '~/locales/it'
 import { t } from '~/utils/i18n'
-import type { Field, FieldOp, FieldPatch, FieldValue, HistoryOp, NewField, Rect, Rgb, TextEdit } from '#shared/types/doc'
+import type { ContentItem, ExportRequest, Field, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, NewField, PageSize, Rect, Rgb, TextEdit } from '#shared/types/doc'
 
 const rgb = (a: number[] | undefined): Rgb | null => (a && a.length >= 3 ? [a[0]!, a[1]!, a[2]!] : a && a.length === 1 ? [a[0]!, a[0]!, a[0]!] : null)
 
@@ -83,11 +83,70 @@ export function reduceTextEdits(history: HistoryOp[], count: number): Map<string
   return m
 }
 
-/** Operazioni da inviare all'esportazione. Le modifiche di testo che tornano al testo originale vengono scartate. */
-export function toExportRequest(history: HistoryOp[], count: number, original: (page: number, run: number) => string | undefined) {
+/** Elementi disegnati (testo libero, linee, rettangoli) dopo le prime `count` voci della cronologia. */
+export function reduceItems(history: HistoryOp[], count: number): ContentItem[] {
+  const m = new Map<string, ContentItem>()
+  for (const h of history.slice(0, count)) {
+    if (h.kind !== 'item') continue
+    const op = h.op
+    if (op.type === 'add') m.set(op.item.id, structuredClone(op.item))
+    else if (op.type === 'delete') m.delete(op.id)
+    else {
+      const cur = m.get(op.id)
+      if (cur) m.set(op.id, { ...cur, ...op.patch } as ContentItem)
+    }
+  }
+  return [...m.values()]
+}
+
+export function reduceHeaderFooter(history: HistoryOp[], count: number): HeaderFooter | null {
+  let value: HeaderFooter | null = null
+  for (const h of history.slice(0, count)) if (h.kind === 'headerFooter') value = h.value
+  return value
+}
+
+export function reduceExtraPages(history: HistoryOp[], count: number): PageSize[] {
+  return history.slice(0, count).flatMap(h => (h.kind === 'page' ? [h.size] : []))
+}
+
+/** Richiesta da inviare al motore (anteprima ed esportazione). Le modifiche di testo che tornano all'originale vengono scartate. */
+export function toExportRequest(history: HistoryOp[], count: number, original: (page: number, run: number) => string | undefined): ExportRequest {
   const textEdits = [...reduceTextEdits(history, count).values()].filter(e => original(e.page, e.run) !== e.text)
   const fieldOps = history.slice(0, count).flatMap(h => (h.kind === 'field' ? [h.op] : []))
-  return { textEdits, fieldOps }
+  return {
+    textEdits,
+    fieldOps,
+    extraPages: reduceExtraPages(history, count),
+    items: reduceItems(history, count),
+    headerFooter: reduceHeaderFooter(history, count)
+  }
+}
+
+/** Cronologia equivalente a una richiesta salvata in un progetto. */
+export function historyFromRequest(r: ExportRequest): HistoryOp[] {
+  return [
+    ...(r.extraPages ?? []).map(size => ({ kind: 'page', size }) as HistoryOp),
+    ...(r.fieldOps ?? []).map(op => ({ kind: 'field', op }) as HistoryOp),
+    ...(r.items ?? []).map(item => ({ kind: 'item', op: { type: 'add', item } }) as HistoryOp),
+    ...(r.headerFooter ? [{ kind: 'headerFooter', value: r.headerFooter } as HistoryOp] : []),
+    ...(r.textEdits ?? []).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp)
+  ]
+}
+
+export function defaultHeaderFooter(): HeaderFooter {
+  return {
+    header: { left: '', center: '', right: '' },
+    footer: { left: '', center: '{page} / {pages}', right: '' },
+    title: '',
+    family: 'sans',
+    size: 9,
+    color: [0.35, 0.35, 0.35],
+    marginY: 28,
+    marginX: 40,
+    rule: true,
+    skipFirst: false,
+    firstNumber: 1
+  }
 }
 
 /** Nome libero con suffisso progressivo. */

@@ -7,6 +7,7 @@ pub fn run() {
         .manage(commands::AppState::default())
         .invoke_handler(tauri::generate_handler![
             commands::open_document,
+            commands::new_document,
             commands::document_bytes,
             commands::text_runs,
             commands::check_text_edit,

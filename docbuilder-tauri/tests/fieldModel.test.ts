@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Field, HistoryOp, NewField } from '../shared/types/doc'
-import { reduceFields, reduceTextEdits, toExportRequest, uniqueName, validateFieldName } from '../app/utils/fieldModel'
+import { defaultHeaderFooter, historyFromRequest, reduceExtraPages, reduceFields, reduceHeaderFooter, reduceItems, reduceTextEdits, toExportRequest, uniqueName, validateFieldName } from '../app/utils/fieldModel'
 
 const base: Field[] = [{
   id: '10_0', name: 'P1.nome', kind: 'text', value: null, flags: 0, maxLen: null, options: [], fontSize: 0, quadding: 0,
@@ -84,5 +84,40 @@ describe('nomi', () => {
     expect(validateFieldName('a', ['a'])).toBeTruthy()
     expect(validateFieldName('a', ['a'], 'a')).toBeNull()
     expect(validateFieldName('P1.a', ['b'])).toBeNull()
+  })
+})
+
+describe('elementi, intestazione e pagine', () => {
+  const item = { type: 'text', id: 'i1', page: 1, rect: [10, 100, 110, 60], text: 'Ciao', family: 'sans', bold: false, italic: false, size: 12, color: [0, 0, 0], align: 0 } as const
+  const h: HistoryOp[] = [
+    { kind: 'item', op: { type: 'add', item } },
+    { kind: 'item', op: { type: 'update', id: 'i1', patch: { text: 'Salve', bold: true } } },
+    { kind: 'page', size: { width: 400, height: 300 } },
+    { kind: 'headerFooter', value: defaultHeaderFooter() },
+    { kind: 'item', op: { type: 'delete', id: 'i1' } }
+  ]
+  it('applica aggiunte, modifiche ed eliminazioni degli elementi', () => {
+    expect(reduceItems(h, 1)).toHaveLength(1)
+    const [i] = reduceItems(h, 2)
+    expect(i).toMatchObject({ text: 'Salve', bold: true, size: 12 })
+    expect(reduceItems(h, 5)).toHaveLength(0)
+  })
+  it('non modifica gli oggetti della cronologia', () => {
+    reduceItems(h, 2)
+    expect((h[0] as { op: { item: { text: string } } }).op.item.text).toBe('Ciao')
+  })
+  it('pagine e intestazione seguono l\'annulla', () => {
+    expect(reduceExtraPages(h, 2)).toEqual([])
+    expect(reduceExtraPages(h, 3)).toEqual([{ width: 400, height: 300 }])
+    expect(reduceHeaderFooter(h, 3)).toBeNull()
+    expect(reduceHeaderFooter(h, 4)?.footer.center).toBe('{page} / {pages}')
+  })
+  it('la richiesta contiene tutto e il progetto si ricostruisce da essa', () => {
+    const req = toExportRequest(h, 4, () => undefined)
+    expect(req.items).toHaveLength(1)
+    expect(req.extraPages).toHaveLength(1)
+    expect(req.headerFooter).not.toBeNull()
+    const back = historyFromRequest(req)
+    expect(toExportRequest(back, back.length, () => undefined)).toEqual(req)
   })
 })

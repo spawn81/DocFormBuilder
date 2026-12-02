@@ -9,7 +9,7 @@ const zoomText = computed(() => (editor.fit.value === 'custom' ? `${editor.zoom.
 
 <template>
   <footer class="tabular-nums flex h-7 shrink-0 items-center gap-4 border-t border-default bg-muted px-3 text-xs text-muted">
-    <span>{{ t('status.page', { page: editor.currentPage.value, total: editor.info.value?.pages ?? 0 }) }}</span>
+    <span>{{ t('status.page', { page: editor.currentPage.value, total: editor.pageCount.value }) }}</span>
     <span>{{ zoomText }}</span>
     <span>{{ t('status.fields', { n: editor.fields.value.size }) }}</span>
     <span v-if="textCount">{{ textCount === 1 ? t('status.row_changed', { n: textCount }) : t('status.rows_changed', { n: textCount }) }}</span>

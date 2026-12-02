@@ -18,7 +18,8 @@ let token = 0
 async function render() {
   const pdf = editor.pdf.value
   const el = canvas.value
-  if (!pdf || !el || !props.active) return
+  // pagine aggiunte di recente: esistono nell'anteprima solo dopo il suo aggiornamento
+  if (!pdf || !el || !props.active || props.page > pdf.numPages) return
   const mine = ++token
   task?.cancel()
   try {
@@ -88,6 +89,12 @@ onBeforeUnmount(() => {
       <TextLayer
         :page="page"
         :scale="scale"
+        :page-height="size.h"
+      />
+      <ItemLayer
+        :page="page"
+        :scale="scale"
+        :page-width="size.w"
         :page-height="size.h"
       />
       <FieldLayer

@@ -73,6 +73,7 @@ fn run(doc: Document, ops: Vec<FieldOp>) -> Document {
         &ExportRequest {
             text_edits: vec![],
             field_ops: ops,
+            ..Default::default()
         },
     )
     .unwrap()

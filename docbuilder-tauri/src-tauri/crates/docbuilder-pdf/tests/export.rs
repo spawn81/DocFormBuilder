@@ -23,6 +23,7 @@ fn ops(ops: Vec<FieldOp>) -> Document {
     run(ExportRequest {
         text_edits: vec![],
         field_ops: ops,
+        ..Default::default()
     })
 }
 
@@ -362,6 +363,7 @@ fn testo_e_campi_insieme() {
             id: f.id.clone(),
             value: FieldValue::Text("ok".into()),
         }],
+        ..Default::default()
     });
     assert!(
         extract_runs(&doc, 1)

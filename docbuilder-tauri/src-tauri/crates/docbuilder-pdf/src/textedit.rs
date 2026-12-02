@@ -773,8 +773,8 @@ pub struct Edit {
 
 /// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
 pub struct TextEditor {
-    doc: Document,
-    fallbacks: std::collections::BTreeMap<Variant, FallbackUse>,
+    pub(crate) doc: Document,
+    pub(crate) fallbacks: std::collections::BTreeMap<Variant, FallbackUse>,
 }
 
 enum Seg {
@@ -792,6 +792,10 @@ impl TextEditor {
 
     pub fn document(&self) -> &Document {
         &self.doc
+    }
+
+    pub fn document_mut(&mut self) -> &mut Document {
+        &mut self.doc
     }
 
     /// Sostituisce il testo di una riga (scorciatoia per una sola modifica).

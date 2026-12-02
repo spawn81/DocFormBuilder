@@ -99,9 +99,81 @@ export interface TextEdit {
   fitTo?: number
 }
 
+export interface PageSize {
+  width: number
+  height: number
+}
+
+export type Family = 'sans' | 'serif'
+
+export interface TextItem {
+  type: 'text'
+  id: string
+  page: number
+  /** [x1, y1, x2, y2]: il testo parte dall'angolo in alto a sinistra e va a capo alla larghezza del riquadro */
+  rect: Rect
+  text: string
+  family: Family
+  bold: boolean
+  italic: boolean
+  size: number
+  color: Rgb
+  /** 0 sinistra, 1 centro, 2 destra */
+  align: number
+}
+
+export interface LineItem {
+  type: 'line'
+  id: string
+  page: number
+  x1: number
+  y1: number
+  x2: number
+  y2: number
+  width: number
+  color: Rgb
+  dashed: boolean
+}
+
+export interface RectItem {
+  type: 'rect'
+  id: string
+  page: number
+  rect: Rect
+  width: number
+  stroke: Rgb | null
+  fill: Rgb | null
+}
+
+export type ContentItem = TextItem | LineItem | RectItem
+
+export interface Slots {
+  left: string
+  center: string
+  right: string
+}
+
+/** Segnaposto nei testi: {page}, {pages}, {date}, {title} */
+export interface HeaderFooter {
+  header: Slots
+  footer: Slots
+  title: string
+  family: Family
+  size: number
+  color: Rgb
+  marginY: number
+  marginX: number
+  rule: boolean
+  skipFirst: boolean
+  firstNumber: number
+}
+
 export interface ExportRequest {
   textEdits: TextEdit[]
   fieldOps: FieldOp[]
+  extraPages: PageSize[]
+  items: ContentItem[]
+  headerFooter: HeaderFooter | null
 }
 
 export interface TextCheck {
@@ -138,10 +210,20 @@ export interface ExportInfo {
 /** Voce della cronologia: una modifica di testo o un'operazione sui campi */
 export type HistoryOp
   = | { kind: 'text', page: number, run: number, text: string, fitTo?: number }
+    | { kind: 'item', op: ItemOp }
+    | { kind: 'headerFooter', value: HeaderFooter | null }
+    | { kind: 'page', size: PageSize }
     | { kind: 'field', op: FieldOp }
+
+export type ItemOp
+  = | { type: 'add', item: ContentItem }
+    | { type: 'update', id: string, patch: Partial<ContentItem> }
+    | { type: 'delete', id: string }
 
 export interface Project {
   version: number
   sourcePath: string
-  edits: { textEdits: TextEdit[], fieldOps: FieldOp[] }
+  /** presente se il progetto parte da un documento vuoto */
+  blank?: { width: number, height: number, pages: number } | null
+  edits: ExportRequest
 }

@@ -53,9 +53,13 @@ onBeforeUnmount(() => unlisten.forEach(u => u()))
         icon="i-lucide-file-text"
         :title="t('app.apri_un_modulo_pdf')"
         :description="t('app.trascina_un_file_nella_finestra_oppure')"
-        :actions="[{ label: t('empty.open_button'), icon: 'i-lucide-folder-open', onClick: () => editor.openDialog() }]"
+        :actions="[
+          { label: t('empty.open_button'), icon: 'i-lucide-folder-open', onClick: () => editor.openDialog() },
+          { label: t('empty.new_button'), icon: 'i-lucide-file-plus', color: 'neutral', variant: 'outline', onClick: () => { editor.dialogs.newDocument = true } }
+        ]"
       />
     </main>
     <StatusBar v-if="editor.info.value" />
+    <NewDocumentDialog v-model:open="editor.dialogs.newDocument" />
   </div>
 </template>

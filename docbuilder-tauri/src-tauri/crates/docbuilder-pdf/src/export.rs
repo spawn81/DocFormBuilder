@@ -1,6 +1,8 @@
 //! Applicazione delle operazioni sui campi ed esportazione del documento.
 use crate::acroform::*;
 use crate::appearance::{Look, MarkStyle, TextSpec, button_stream, text_stream};
+use crate::create::append_page;
+use crate::items::{ContentItem, HeaderFooter};
 use crate::textedit::{Edit, ReplaceOutcome, TextEditError, TextEditor};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictionary};
 use serde::{Deserialize, Serialize};
@@ -82,6 +84,17 @@ pub enum FieldOp {
 pub struct ExportRequest {
     pub text_edits: Vec<Edit>,
     pub field_ops: Vec<FieldOp>,
+    /// pagine bianche aggiunte in fondo
+    pub extra_pages: Vec<PageSize>,
+    /// testo libero, linee e rettangoli (stato finale)
+    pub items: Vec<ContentItem>,
+    pub header_footer: Option<HeaderFooter>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub struct PageSize {
+    pub width: f64,
+    pub height: f64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -104,9 +117,25 @@ pub fn export_with_report(
 ) -> Result<(Document, Vec<ReplaceOutcome>), ExportError> {
     strip_xfa(&mut doc)?;
     let mut report = vec![];
-    if !req.text_edits.is_empty() {
+    let hf = req.header_footer.as_ref().filter(|h| !h.is_empty());
+    if !req.text_edits.is_empty()
+        || !req.items.is_empty()
+        || !req.extra_pages.is_empty()
+        || hf.is_some()
+    {
         let mut ed = TextEditor::new(doc);
-        report = ed.apply(&req.text_edits)?;
+        for p in &req.extra_pages {
+            append_page(ed.document_mut(), p.width, p.height).map_err(TextEditError::from)?;
+        }
+        if !req.text_edits.is_empty() {
+            report = ed.apply(&req.text_edits)?;
+        }
+        for item in &req.items {
+            ed.draw_item(item)?;
+        }
+        if let Some(hf) = hf {
+            ed.draw_header_footer(hf)?;
+        }
         doc = ed.finish()?;
     }
     let mut fe = FormEditor::new(doc);

@@ -1,7 +1,7 @@
 <script setup lang="ts">
 const editor = useEditor()
 const { currentPage } = editor
-const total = computed(() => editor.info.value?.pages ?? 0)
+const total = computed(() => editor.pageCount.value)
 const editedPages = computed(() => {
   const s = new Set<number>()
   for (const e of editor.textEdits.value.values()) s.add(e.page)

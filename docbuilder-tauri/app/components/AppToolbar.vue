@@ -28,6 +28,25 @@ const drawItems = computed<DropdownMenuItem[]>(() => drawKinds.map(k => ({
   }
 })))
 
+const insertItems = computed<DropdownMenuItem[]>(() => [
+  { label: t('tool.textbox'), icon: 'i-lucide-text-select', value: 'textbox' },
+  { label: t('tool.line'), icon: 'i-lucide-minus', value: 'line' },
+  { label: t('tool.rect'), icon: 'i-lucide-square', value: 'rect' }
+].map(i => ({
+  label: i.label,
+  icon: i.icon,
+  type: 'checkbox' as const,
+  checked: tool.value === i.value,
+  onSelect: () => {
+    tool.value = i.value as 'textbox'
+  }
+})))
+const pageItems = computed<DropdownMenuItem[]>(() => [
+  { label: t('toolbar.add_page'), icon: 'i-lucide-file-plus-2', disabled: !hasDoc.value, onSelect: () => editor.addPage() },
+  { label: t('toolbar.header_footer'), icon: 'i-lucide-panel-top', disabled: !hasDoc.value, onSelect: () => { hfOpen.value = true } }
+])
+const newOpen = toRef(editor.dialogs, 'newDocument')
+const hfOpen = toRef(editor.dialogs, 'headerFooter')
 const zoomItems = computed<DropdownMenuItem[][]>(() => [
   [25, 50, 75, 100, 125, 150, 200, 300, 400].map(z => ({ label: `${z}%`, onSelect: () => editor.setZoom(z) })),
   [
@@ -97,6 +116,27 @@ const stepZoom = (d: number) => {
           :variant="tool === 'draw' ? 'soft' : 'ghost'"
           :disabled="!hasDoc"
           :aria-pressed="tool === 'draw'"
+        />
+      </UDropdownMenu>
+      <UDropdownMenu :items="insertItems">
+        <UButton
+          icon="i-lucide-shapes"
+          :label="t('toolbar.insert')"
+          trailing-icon="i-lucide-chevron-down"
+          :color="['textbox', 'line', 'rect'].includes(tool) ? 'primary' : 'neutral'"
+          :variant="['textbox', 'line', 'rect'].includes(tool) ? 'soft' : 'ghost'"
+          :disabled="!hasDoc"
+          :aria-pressed="['textbox', 'line', 'rect'].includes(tool)"
+        />
+      </UDropdownMenu>
+      <UDropdownMenu :items="pageItems">
+        <UButton
+          icon="i-lucide-file-stack"
+          :label="t('toolbar.page')"
+          trailing-icon="i-lucide-chevron-down"
+          color="neutral"
+          variant="ghost"
+          :disabled="!hasDoc"
         />
       </UDropdownMenu>
     </UFieldGroup>
@@ -170,6 +210,13 @@ const stepZoom = (d: number) => {
       />
 
       <UButton
+        icon="i-lucide-file-plus"
+        :label="t('toolbar.new')"
+        color="neutral"
+        variant="ghost"
+        @click="newOpen = true"
+      />
+      <UButton
         icon="i-lucide-folder-open"
         :label="t('toolbar.apri')"
         color="neutral"
@@ -197,5 +244,6 @@ const stepZoom = (d: number) => {
         variant="ghost"
       />
     </div>
+    <HeaderFooterDialog v-model:open="hfOpen" />
   </header>
 </template>

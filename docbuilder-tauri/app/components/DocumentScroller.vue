@@ -6,7 +6,7 @@ const scrollTop = ref(0)
 const GAP = 16
 const PAD = 24
 
-const total = computed(() => editor.info.value?.pages ?? 0)
+const total = computed(() => editor.pageCount.value)
 const scale = computed(() => editor.scale(box.w, box.h, editor.currentPage.value))
 watch(scale, (v) => {
   editor.pageScaleNow.value = v
