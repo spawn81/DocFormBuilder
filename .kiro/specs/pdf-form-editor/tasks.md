@@ -96,5 +96,6 @@ L'ordine riduce il rischio: prima il punto più difficile (modifica del testo), 
 - [x] 12.7b Bordi a quattro linee uniti in un rettangolo all'apertura (opzione nel menu Progetto).
 - [x] 12.7c Selezione multipla di campi ed elementi liberi: rettangolo di selezione, Maiusc/Cmd/Ctrl + clic, Cmd/Ctrl + A; spostamento col mouse, con le frecce o di un valore preciso; elimina; un solo passo di annulla.
 - [x] 12.7d Spostare righe di testo, linee e riquadri del PDF originale (anche insieme ai campi): `Edit.dx/dy` nel motore del testo (matrice del testo spostata e ripristinata, ritaglio allargato) e `ContentMove` per i tracciati (`borders::move_paths`).
+- [x] 12.7e Eliminare righe di testo, linee, riquadri e immagini originali; simboli e immagini selezionabili e spostabili; cornici grandi cliccabili sul bordo.
 - [ ] 12.8 Font di sistema e Liberation Mono per il testo libero.
 - [ ] 12.9 Pagine ruotate, PDF con password, firme (vedi piano).

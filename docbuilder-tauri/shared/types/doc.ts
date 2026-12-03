@@ -45,6 +45,8 @@ export interface TextRun {
   y: number
   width: number
   fragments: number
+  /** solo simboli (caselle, punti elenco): si spostano ed eliminano, non si riscrivono */
+  symbol?: boolean
 }
 
 export interface DocInfo {
@@ -102,6 +104,8 @@ export interface TextEdit {
   /** spostamento della riga nella pagina, in punti (x a destra, y verso l'alto) */
   dx?: number
   dy?: number
+  /** elimina la riga dalla pagina */
+  delete?: boolean
 }
 
 /** Tracciato (rettangolo, linea o figura) della pagina originale che si può selezionare e spostare */
@@ -110,7 +114,7 @@ export interface ContentPath {
   rect: Rect
   filled: boolean
   stroked: boolean
-  kind: 'rect' | 'line' | 'path'
+  kind: 'rect' | 'line' | 'path' | 'image'
 }
 
 /** Spostamento totale di un tracciato della pagina originale, in punti */
@@ -119,6 +123,8 @@ export interface ContentMove {
   index: number
   dx: number
   dy: number
+  /** elimina l'elemento invece di spostarlo */
+  delete?: boolean
 }
 
 export interface PageSize {
@@ -266,6 +272,7 @@ type HistoryEntry
     | { kind: 'pages', op: PageOp }
     | { kind: 'field', op: FieldOp }
     | { kind: 'content', move: ContentOffset }
+    | { kind: 'contentDelete', target: 'run' | 'path', page: number, index: number }
 /** `batch`: le voci con lo stesso numero sono un'unica azione per annulla e ripristina */
 export type HistoryOp = HistoryEntry & { batch?: number }
 export type ItemOp

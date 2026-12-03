@@ -151,14 +151,32 @@ export function reduceContentOffsets(history: HistoryOp[], count: number): Map<s
   }
   return m
 }
+/** Chiavi dei tracciati, delle immagini e delle righe originali eliminate. */
+export function reduceContentDeleted(history: HistoryOp[], count: number): Set<string> {
+  const s = new Set<string>()
+  for (const h of history.slice(0, count)) if (h.kind === 'contentDelete') s.add(contentKey(h.target, h.page, h.index))
+  return s
+}
 /** Richiesta da inviare al motore (anteprima ed esportazione). Le modifiche di testo che tornano all'originale vengono scartate. */
 export function toExportRequest(history: HistoryOp[], count: number, base: { w: number, h: number }[], original: (page: number, run: number) => string | undefined): ExportRequest {
   const pages = reducePages(history, count, base)
   const keys = new Set(pages.map(p => p.key))
   const textEdits = [...reduceTextEdits(history, count).values()].filter(e => keys.has(e.page) && original(e.page, e.run) !== e.text)
   const contentMoves: ContentMove[] = []
+  const deleted = reduceContentDeleted(history, count)
+  for (const k of deleted) {
+    const [t, page, index] = k.split(':')
+    if (!keys.has(Number(page))) continue
+    if (t === 'p') {
+      contentMoves.push({ page: Number(page), index: Number(index), dx: 0, dy: 0, delete: true })
+    } else {
+      const i = textEdits.findIndex(e => e.page === Number(page) && e.run === Number(index))
+      if (i >= 0) textEdits.splice(i, 1)
+      textEdits.push({ page: Number(page), run: Number(index), text: '', delete: true })
+    }
+  }
   for (const o of reduceContentOffsets(history, count).values()) {
-    if (!keys.has(o.page)) continue
+    if (!keys.has(o.page) || deleted.has(contentKey(o.target, o.page, o.index))) continue
     if (o.target === 'path') {
       contentMoves.push({ page: o.page, index: o.index, dx: o.dx, dy: o.dy })
       continue
@@ -192,9 +210,11 @@ export function historyFromRequest(r: ExportRequest): HistoryOp[] {
     ...(r.fieldOps ?? []).map(op => ({ kind: 'field', op }) as HistoryOp),
     ...(r.items ?? []).map(item => ({ kind: 'item', op: { type: 'add', item } }) as HistoryOp),
     ...(r.headerFooter ? [{ kind: 'headerFooter', value: r.headerFooter } as HistoryOp] : []),
-    ...(r.textEdits ?? []).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp),
+    ...(r.textEdits ?? []).filter(t => !t.delete).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp),
+    ...(r.textEdits ?? []).filter(t => t.delete).map(t => ({ kind: 'contentDelete', target: 'run', page: t.page, index: t.run }) as HistoryOp),
+    ...(r.contentMoves ?? []).filter(m => m.delete).map(m => ({ kind: 'contentDelete', target: 'path', page: m.page, index: m.index }) as HistoryOp),
     ...(r.textEdits ?? []).filter(t => t.dx || t.dy).map(t => ({ kind: 'content', move: { target: 'run', page: t.page, index: t.run, dx: t.dx ?? 0, dy: t.dy ?? 0 } }) as HistoryOp),
-    ...(r.contentMoves ?? []).map(m => ({ kind: 'content', move: { target: 'path', page: m.page, index: m.index, dx: m.dx, dy: m.dy } }) as HistoryOp)
+    ...(r.contentMoves ?? []).filter(m => !m.delete).map(m => ({ kind: 'content', move: { target: 'path', page: m.page, index: m.index, dx: m.dx, dy: m.dy } }) as HistoryOp)
   ]
 }
 

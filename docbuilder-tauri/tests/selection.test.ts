@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ContentItem, HistoryOp } from '../shared/types/doc'
-import { reduceContentOffsets, historyFromRequest, toExportRequest } from '../app/utils/fieldModel'
+import { historyFromRequest, reduceContentDeleted, reduceContentOffsets, toExportRequest } from '../app/utils/fieldModel'
 import { clampGroupDelta, contains, intersects, isBorderOf, isContentKey, itemBounds, itemMoved, pathKey, redoTarget, runBounds, runKey, undoTarget } from '../app/utils/selection'
 
 describe('selezione multipla', () => {
@@ -111,5 +111,35 @@ describe('spostamenti del contenuto nella richiesta', () => {
     const back = historyFromRequest(req)
     expect(toExportRequest(back, back.length, BASE, original)).toEqual(req)
     expect(reduceContentOffsets(back, back.length).size).toBe(3)
+  })
+})
+
+describe('eliminazione del contenuto originale', () => {
+  const BASE = [{ w: 595, h: 842 }]
+  const original = (_p: number, r: number) => `orig${r}`
+  const h: HistoryOp[] = [
+    { kind: 'text', page: 1, run: 2, text: 'cambiato' },
+    { kind: 'content', move: { target: 'run', page: 1, index: 2, dx: 4, dy: 4 } },
+    { kind: 'content', move: { target: 'path', page: 1, index: 5, dx: 4, dy: 4 } },
+    { kind: 'contentDelete', target: 'run', page: 1, index: 2 },
+    { kind: 'contentDelete', target: 'path', page: 1, index: 5 },
+    { kind: 'contentDelete', target: 'path', page: 1, index: 9 }
+  ]
+  it('le chiavi eliminate sono quelle della cronologia', () => {
+    expect([...reduceContentDeleted(h, h.length)].sort()).toEqual(['p:1:5', 'p:1:9', 'r:1:2'])
+    expect(reduceContentDeleted(h, 3).size).toBe(0)
+  })
+  it('un elemento eliminato non viene anche modificato o spostato', () => {
+    const req = toExportRequest(h, h.length, BASE, original)
+    expect(req.textEdits).toEqual([{ page: 1, run: 2, text: '', delete: true }])
+    expect(req.contentMoves).toEqual([
+      { page: 1, index: 5, dx: 0, dy: 0, delete: true },
+      { page: 1, index: 9, dx: 0, dy: 0, delete: true }
+    ])
+  })
+  it('il progetto salvato ricostruisce le eliminazioni', () => {
+    const req = toExportRequest(h, h.length, BASE, original)
+    const back = historyFromRequest(req)
+    expect(toExportRequest(back, back.length, BASE, original)).toEqual(req)
   })
 })

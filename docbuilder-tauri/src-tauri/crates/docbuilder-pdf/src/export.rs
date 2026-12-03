@@ -105,6 +105,9 @@ pub struct ContentMove {
     pub index: usize,
     pub dx: f64,
     pub dy: f64,
+    /// elimina l'elemento invece di spostarlo
+    #[serde(default)]
+    pub delete: bool,
 }
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PageSize {
@@ -172,20 +175,27 @@ pub fn export_with_report(
             None => false,
         });
     // i tracciati si spostano per primi: gli altri passaggi non cambiano il loro ordine nel contenuto
-    let mut by_page: std::collections::BTreeMap<u32, Vec<(usize, f64, f64)>> = Default::default();
-    for m in &req.content_moves {
-        by_page
-            .entry(m.page)
-            .or_default()
-            .push((m.index, m.dx, m.dy));
+    #[derive(Default)]
+    struct PageEdits {
+        moves: Vec<(usize, f64, f64)>,
+        deletes: Vec<usize>,
     }
-    for (page, moves) in by_page {
+    let mut by_page: std::collections::BTreeMap<u32, PageEdits> = Default::default();
+    for m in &req.content_moves {
+        let e = by_page.entry(m.page).or_default();
+        if m.delete {
+            e.deletes.push(m.index);
+        } else {
+            e.moves.push((m.index, m.dx, m.dy));
+        }
+    }
+    for (page, e) in by_page {
         let pid = doc
             .get_pages()
             .get(&page)
             .copied()
             .ok_or_else(|| ExportError::Pages(format!("pagina {page} non trovata")))?;
-        crate::borders::move_paths_on_page(&mut doc, pid, &moves)
+        crate::borders::edit_content_on_page(&mut doc, pid, &e.moves, &e.deletes)
             .map_err(|e| ExportError::Text(TextEditError::from(e)))?;
     }
     if !req.text_edits.is_empty() || !req.items.is_empty() || hf.is_some() {

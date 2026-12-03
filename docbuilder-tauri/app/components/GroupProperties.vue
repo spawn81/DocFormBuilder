@@ -4,7 +4,6 @@ const count = computed(() => editor.group.value.size)
 const fieldCount = computed(() => [...editor.group.value].filter(k => k.startsWith('f:')).length)
 const itemCount = computed(() => [...editor.group.value].filter(k => k.startsWith('i:')).length)
 const contentCount = computed(() => count.value - fieldCount.value - itemCount.value)
-const deletable = computed(() => fieldCount.value + itemCount.value > 0)
 const right = ref(0)
 const down = ref(0)
 
@@ -76,7 +75,6 @@ function apply() {
         :label="t('group.delete')"
         color="error"
         variant="ghost"
-        :disabled="!deletable"
         @click="editor.deleteSelection()"
       />
     </div>

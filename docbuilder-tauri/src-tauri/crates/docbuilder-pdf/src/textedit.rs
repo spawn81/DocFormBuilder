@@ -628,6 +628,8 @@ pub struct TextRun {
     pub y: f64,
     pub width: f64,
     pub fragments: usize,
+    /// solo simboli (caselle, punti elenco): si possono spostare ed eliminare, non riscrivere
+    pub symbol: bool,
 }
 
 /// Distanza massima (in corpi del font) tra due frammenti della stessa riga.
@@ -708,7 +710,15 @@ fn page_id(doc: &Document, page: u32) -> Result<ObjectId, TextEditError> {
         .ok_or(TextEditError::PageNotFound(page))
 }
 
+/// Righe di testo modificabili: senza i simboli.
 pub fn extract_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditError> {
+    Ok(extract_all_runs(doc, page)?
+        .into_iter()
+        .filter(|r| !r.symbol)
+        .collect())
+}
+/// Come `extract_runs`, ma con anche le righe fatte solo di simboli (`symbol`), che si possono spostare ed eliminare.
+pub fn extract_all_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditError> {
     let an = analyze(doc, page_id(doc, page)?)?;
     let runs = group_runs(&an);
     Ok(runs
@@ -716,9 +726,10 @@ pub fn extract_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditE
         .enumerate()
         .filter_map(|(index, r)| {
             let text = run_text(&an, r);
-            if text.trim().is_empty() || r.iter().all(|fi| is_symbol(&an, &an.fragments[*fi])) {
+            if text.trim().is_empty() {
                 return None;
             }
+            let symbol = r.iter().all(|fi| is_symbol(&an, &an.fragments[*fi]));
             let first = &an.fragments[r[0]];
             let last = &an.fragments[*r.last().unwrap()];
             Some(TextRun {
@@ -741,6 +752,7 @@ pub fn extract_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextEditE
                 y: first.y,
                 width: last.end_x - first.x,
                 fragments: r.len(),
+                symbol,
             })
         })
         .collect())
@@ -779,6 +791,9 @@ pub struct Edit {
     pub dx: f64,
     #[serde(default)]
     pub dy: f64,
+    /// Elimina la riga dalla pagina (il resto del testo non si sposta).
+    #[serde(default)]
+    pub delete: bool,
 }
 
 /// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
@@ -849,6 +864,19 @@ impl TextEditor {
                 let run = runs
                     .get(edit.run)
                     .ok_or(TextEditError::RunNotFound(edit.run))?;
+                if edit.delete {
+                    let w = an.fragments[*run.last().unwrap()].end_x - an.fragments[run[0]].x;
+                    outcomes[ei] = Some(ReplaceOutcome {
+                        old_width: w,
+                        new_width: 0.0,
+                        used_fallback: false,
+                        fit: None,
+                    });
+                    for &fi in run {
+                        plan_delete(&an.fragments[fi], &mut replacement);
+                    }
+                    continue;
+                }
                 let out = match edit.fit_to {
                     Some(avail) => {
                         // prova senza restringere: se non entra, riscrive la riga stretta
@@ -879,7 +907,7 @@ impl TextEditor {
                 Default::default();
             for edit in edits
                 .iter()
-                .filter(|e| e.page == page && (e.dx != 0.0 || e.dy != 0.0))
+                .filter(|e| e.page == page && !e.delete && (e.dx != 0.0 || e.dy != 0.0))
             {
                 let run = runs
                     .get(edit.run)
@@ -1189,6 +1217,20 @@ fn to_space(m: M, dx: f64, dy: f64) -> Option<(f64, f64)> {
 
 fn real(v: f64) -> Object {
     Object::Real(v as f32)
+}
+
+/// Toglie il testo di un frammento ma lascia l'avanzamento, così il testo che segue resta dov'era.
+fn plan_delete(f: &Fragment, replacement: &mut std::collections::HashMap<usize, Vec<Operation>>) {
+    let th = f.size * f.tz / 100.0;
+    let ops = if th.abs() > 1e-9 && f.advance.abs() > 1e-9 {
+        vec![Operation::new(
+            "TJ",
+            vec![Object::Array(vec![real(-f.advance * 1000.0 / th)])],
+        )]
+    } else {
+        vec![]
+    };
+    replacement.insert(f.op_index, ops);
 }
 
 fn tm_op(m: M) -> Operation {

@@ -5,6 +5,7 @@
 //! (rettangoli `re` o percorsi chiusi `m l l l h`) il cui riquadro coincide con quello del campo.
 use lopdf::content::{Content, Operation};
 use lopdf::{Document, Object, ObjectId};
+use std::collections::{HashMap, HashSet};
 
 const PAINT: &[&str] = &["S", "s", "B", "B*", "b", "b*", "f", "F", "f*"];
 /// Il riquadro disegnato può stare fuori dal campo fino a questa distanza (punti)...
@@ -186,22 +187,102 @@ fn analyse(ops: &[Operation]) -> Vec<PaintedPath> {
     out
 }
 
-/// Un tracciato (rettangolo, linea o figura) della pagina che si può selezionare e spostare.
+/// Un elemento del contenuto originale (rettangolo, linea, figura o immagine) che si può selezionare, spostare ed eliminare.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentPath {
-    /// posizione nell'elenco dei tracciati della pagina originale
+    /// posizione nell'elenco della pagina originale: prima i tracciati, poi le immagini
     pub index: usize,
     /// [x1, y1, x2, y2] in punti PDF
     pub rect: [f64; 4],
     pub filled: bool,
     pub stroked: bool,
-    /// `rect`, `line` o `path`
+    /// `rect`, `line`, `path` o `image`
     pub kind: &'static str,
 }
 
-/// Tutti i tracciati dipinti della pagina, nell'ordine in cui compaiono nel contenuto.
-pub fn list_paths(ops: &[Operation]) -> Vec<ContentPath> {
+/// Nomi delle immagini (XObject) usate dalla pagina.
+pub fn image_names(doc: &Document, page_id: ObjectId) -> HashSet<Vec<u8>> {
+    let mut out = HashSet::new();
+    let Ok((res, ids)) = doc.get_page_resources(page_id) else {
+        return out;
+    };
+    let dicts = res
+        .into_iter()
+        .chain(ids.iter().filter_map(|i| doc.get_dictionary(*i).ok()));
+    for d in dicts {
+        let xo = match d.get(b"XObject") {
+            Ok(Object::Reference(r)) => doc.get_dictionary(*r).ok(),
+            Ok(Object::Dictionary(x)) => Some(x),
+            _ => None,
+        };
+        for (name, v) in xo.into_iter().flat_map(|x| x.iter()) {
+            let sd = match v {
+                Object::Reference(r) => doc.get_object(*r).ok().and_then(|o| match o {
+                    Object::Stream(s) => Some(&s.dict),
+                    _ => None,
+                }),
+                _ => None,
+            };
+            if sd
+                .and_then(|d| d.get(b"Subtype").ok())
+                .and_then(|s| s.as_name().ok())
+                .is_some_and(|n| n == b"Image")
+            {
+                out.insert(name.clone());
+            }
+        }
+    }
+    out
+}
+
+/// Operatori `Do` che disegnano un'immagine: indice nell'operazione e matrice in quel punto.
+fn image_uses(ops: &[Operation], names: &HashSet<Vec<u8>>) -> Vec<(usize, M)> {
+    let mut out = vec![];
+    let mut ctm = IDENT;
+    let mut stack: Vec<M> = vec![];
+    for (i, op) in ops.iter().enumerate() {
+        let n: Vec<f64> = op.operands.iter().filter_map(num).collect();
+        match op.operator.as_str() {
+            "q" => stack.push(ctm),
+            "Q" => {
+                if let Some(c) = stack.pop() {
+                    ctm = c;
+                }
+            }
+            "cm" if n.len() == 6 => ctm = mul([n[0], n[1], n[2], n[3], n[4], n[5]], ctm),
+            "Do" => {
+                if let Some(Object::Name(nm)) = op.operands.first()
+                    && names.contains(nm)
+                {
+                    out.push((i, ctm));
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn image_bbox(m: M) -> [f64; 4] {
+    let pts = [
+        apply(m, 0.0, 0.0),
+        apply(m, 1.0, 0.0),
+        apply(m, 0.0, 1.0),
+        apply(m, 1.0, 1.0),
+    ];
+    let xs = pts.map(|p| p.0);
+    let ys = pts.map(|p| p.1);
+    [
+        xs.iter().copied().fold(f64::MAX, f64::min),
+        ys.iter().copied().fold(f64::MAX, f64::min),
+        xs.iter().copied().fold(f64::MIN, f64::max),
+        ys.iter().copied().fold(f64::MIN, f64::max),
+    ]
+}
+
+/// Tutti gli elementi selezionabili della pagina: i tracciati dipinti nell'ordine del contenuto, poi le immagini.
+pub fn list_content(ops: &[Operation], images: &HashSet<Vec<u8>>) -> Vec<ContentPath> {
     let mut out = vec![];
     for p in analyse(ops) {
         let paint = ops[p.paint].operator.as_str();
@@ -224,63 +305,150 @@ pub fn list_paths(ops: &[Operation]) -> Vec<ContentPath> {
             });
         }
     }
+    for (_, m) in image_uses(ops, images) {
+        out.push(ContentPath {
+            index: out.len(),
+            rect: image_bbox(m),
+            filled: true,
+            stroked: false,
+            kind: "image",
+        });
+    }
     out
 }
 
-/// Sposta i tracciati indicati: `(indice, dx, dy)` con lo spostamento in punti di pagina.
-/// Restituisce quanti ne ha spostati. Le operazioni non vengono né aggiunte né tolte: gli indici restano validi.
-pub fn move_paths(ops: &mut [Operation], moves: &[(usize, f64, f64)]) -> usize {
-    let subs: Vec<Sub> = analyse(ops).into_iter().flat_map(|p| p.subs).collect();
+/// Sposta (`moves`: indice, dx, dy in punti di pagina) ed elimina (`deletes`: indici) elementi del contenuto.
+/// Gli indici sono quelli di `list_content` sul contenuto originale. Restituisce quanti elementi ha toccato.
+pub fn edit_content(
+    ops: &mut Vec<Operation>,
+    images: &HashSet<Vec<u8>>,
+    moves: &[(usize, f64, f64)],
+    deletes: &[usize],
+) -> usize {
+    let paths = analyse(ops);
+    let subs: Vec<Sub> = paths.iter().flat_map(|p| p.subs.clone()).collect();
+    let uses = image_uses(ops, images);
+    let image = |idx: usize| idx.checked_sub(subs.len()).and_then(|k| uses.get(k));
+    let mut removed = vec![false; ops.len()];
     let mut done = 0;
+    let mut deleted = HashSet::new();
+    for &idx in deletes {
+        if let Some(s) = subs.get(idx) {
+            removed[s.start..s.end].iter_mut().for_each(|r| *r = true);
+        } else if let Some((op, _)) = uses
+            .get(idx - subs.len().min(idx))
+            .filter(|_| idx >= subs.len())
+        {
+            removed[*op] = true;
+        } else {
+            continue;
+        }
+        deleted.insert(idx);
+        done += 1;
+    }
+    let mut wrap: HashMap<usize, (f64, f64)> = HashMap::new();
     for &(idx, dx, dy) in moves {
-        let Some(s) = subs.get(idx) else { continue };
-        let m = s.ctm;
+        if deleted.contains(&idx) || (dx == 0.0 && dy == 0.0) {
+            continue;
+        }
+        let m = if let Some(s) = subs.get(idx) {
+            s.ctm
+        } else if let Some((_, m)) = image(idx) {
+            *m
+        } else {
+            continue;
+        };
         let det = m[0] * m[3] - m[1] * m[2];
-        if det.abs() < 1e-12 || (dx == 0.0 && dy == 0.0) {
+        if det.abs() < 1e-12 {
             continue;
         }
         let (tx, ty) = ((dx * m[3] - dy * m[2]) / det, (m[0] * dy - m[1] * dx) / det);
-        for op in &mut ops[s.start..s.end] {
-            // quante coppie (x, y) di coordinate ha l'operatore; `re` ha solo l'angolo e poi larghezza e altezza
-            let pairs = match op.operator.as_str() {
-                "m" | "l" | "re" => 1,
-                "v" | "y" => 2,
-                "c" => 3,
-                _ => 0,
-            };
-            for k in 0..pairs {
-                for (j, d) in [(2 * k, tx), (2 * k + 1, ty)] {
-                    if let Some(v) = op.operands.get(j).and_then(num) {
-                        op.operands[j] = Object::Real((v + d) as f32);
+        if let Some(s) = subs.get(idx) {
+            for op in &mut ops[s.start..s.end] {
+                // quante coppie (x, y) ha l'operatore; `re` ha solo l'angolo, poi larghezza e altezza
+                let pairs = match op.operator.as_str() {
+                    "m" | "l" | "re" => 1,
+                    "v" | "y" => 2,
+                    "c" => 3,
+                    _ => 0,
+                };
+                for k in 0..pairs {
+                    for (j, d) in [(2 * k, tx), (2 * k + 1, ty)] {
+                        if let Some(v) = op.operands.get(j).and_then(num) {
+                            op.operands[j] = Object::Real((v + d) as f32);
+                        }
                     }
                 }
             }
+        } else if let Some((op, _)) = image(idx) {
+            wrap.insert(*op, (tx, ty));
         }
         done += 1;
     }
+    if done == 0 {
+        return 0;
+    }
+    // un tracciato rimasto senza forme non deve più disegnare nulla
+    let mut to_n = HashSet::new();
+    for p in &paths {
+        if p.subs.iter().all(|s| removed[s.start]) {
+            to_n.insert(p.paint);
+        }
+    }
+    let mut out = Vec::with_capacity(ops.len());
+    for (i, op) in ops.drain(..).enumerate() {
+        if removed[i] {
+            continue;
+        }
+        if to_n.contains(&i) {
+            out.push(Operation::new("n", vec![]));
+        } else if let Some((tx, ty)) = wrap.get(&i) {
+            out.push(Operation::new("q", vec![]));
+            out.push(Operation::new(
+                "cm",
+                vec![
+                    1.into(),
+                    0.into(),
+                    0.into(),
+                    1.into(),
+                    Object::Real(*tx as f32),
+                    Object::Real(*ty as f32),
+                ],
+            ));
+            out.push(op);
+            out.push(Operation::new("Q", vec![]));
+        } else {
+            out.push(op);
+        }
+    }
+    *ops = out;
     done
 }
 
-/// Come `move_paths`, sul contenuto della pagina `page_id` del documento.
-pub fn move_paths_on_page(
+/// Come `edit_content`, sul contenuto della pagina `page_id` del documento.
+pub fn edit_content_on_page(
     doc: &mut Document,
     page_id: ObjectId,
     moves: &[(usize, f64, f64)],
+    deletes: &[usize],
 ) -> Result<usize, lopdf::Error> {
+    let images = image_names(doc, page_id);
     let mut content = Content::decode(&doc.get_page_content(page_id))?;
-    let n = move_paths(&mut content.operations, moves);
+    let n = edit_content(&mut content.operations, &images, moves, deletes);
     if n > 0 {
         doc.change_page_content(page_id, content.encode()?)?;
     }
     Ok(n)
 }
 
-pub fn list_paths_on_page(
+pub fn list_content_on_page(
     doc: &Document,
     page_id: ObjectId,
 ) -> Result<Vec<ContentPath>, lopdf::Error> {
-    Ok(list_paths(
+    let images = image_names(doc, page_id);
+    Ok(list_content(
         &Content::decode(&doc.get_page_content(page_id))?.operations,
+        &images,
     ))
 }
 

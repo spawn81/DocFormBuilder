@@ -1,7 +1,9 @@
 //! Documento aperto e operazioni di alto livello, usate sia dall'app Tauri sia dal server di sviluppo.
 use crate::acroform::{Field, list_fields};
 use crate::export::{ExportRequest, export_with_report, has_xfa};
-use crate::textedit::{Edit, ReplaceOutcome, TextEditError, TextEditor, TextRun, extract_runs};
+use crate::textedit::{
+    Edit, ReplaceOutcome, TextEditError, TextEditor, TextRun, extract_all_runs, extract_runs,
+};
 use lopdf::Document;
 use serde::Serialize;
 use std::path::{Path, PathBuf};
@@ -143,7 +145,7 @@ impl Session {
     }
 
     pub fn runs(&self, page: u32) -> Result<Vec<TextRun>, String> {
-        extract_runs(&self.doc, page).map_err(|e| e.to_string())
+        extract_all_runs(&self.doc, page).map_err(|e| e.to_string())
     }
 
     /// Tracciati della pagina che si possono selezionare e spostare.
@@ -154,7 +156,7 @@ impl Session {
             .get(&page)
             .copied()
             .ok_or_else(|| format!("pagina {page} non trovata"))?;
-        crate::borders::list_paths_on_page(&self.doc, pid).map_err(|e| e.to_string())
+        crate::borders::list_content_on_page(&self.doc, pid).map_err(|e| e.to_string())
     }
 
     /// Copia del documento originale, su cui lavorare senza tenere bloccata la sessione.

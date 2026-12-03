@@ -8,7 +8,7 @@ const editor = useEditor()
 const key = computed(() => editor.keyAt(props.page))
 const { tool, selectedRun, editingRun } = editor
 
-const runs = computed(() => editor.runs.value.get(key.value) ?? [])
+const runs = computed(() => (editor.runs.value.get(key.value) ?? []).filter(r => !r.symbol && !editor.contentDeleted.value.has(`r:${key.value}:${r.index}`)))
 const hasEdits = computed(() => [...editor.textEdits.value.values()].some(e => e.page === key.value))
 
 watch(() => [tool.value, hasEdits.value], () => {

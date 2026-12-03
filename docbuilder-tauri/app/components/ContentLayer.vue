@@ -15,8 +15,8 @@ watch([active, key], () => {
   editor.loadPaths(key.value)
 }, { immediate: true })
 
-const runs = computed(() => editor.runs.value.get(key.value) ?? [])
-const paths = computed(() => editor.paths.value.get(key.value) ?? [])
+const runs = computed(() => (editor.runs.value.get(key.value) ?? []).filter(r => !editor.contentDeleted.value.has(runKey(key.value, r.index))))
+const paths = computed(() => (editor.paths.value.get(key.value) ?? []).filter(p => !editor.contentDeleted.value.has(pathKey(key.value, p.index))))
 const pageArea = computed(() => {
   const spec = editor.pageList.value.find(p => p.key === key.value)
   return spec ? spec.width * spec.height : 0
@@ -42,8 +42,8 @@ function runStyle(r: TextRun) {
   return { left: `${b[0] * k}px`, top: `${(props.pageHeight - b[3]) * k}px`, width: `${(b[2] - b[0]) * k}px`, height: `${(b[3] - b[1]) * k}px` }
 }
 
-// Le cornici grandi quanto metà pagina non si cliccano: si prendono solo con il rettangolo di selezione.
-const clickable = (p: ContentPath) => (p.rect[2] - p.rect[0]) * (p.rect[3] - p.rect[1]) < pageArea.value * 0.5
+// Una figura piena grande quanto metà pagina (uno sfondo) coprirebbe tutto: si prende solo con il rettangolo.
+const clickable = (p: ContentPath) => !p.filled || p.kind === 'image' || (p.rect[2] - p.rect[0]) * (p.rect[3] - p.rect[1]) < pageArea.value * 0.5
 
 function svgBox(p: ContentPath) {
   const b = pathRect(p)

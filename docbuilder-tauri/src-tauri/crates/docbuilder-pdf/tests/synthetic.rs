@@ -128,4 +128,8 @@ fn i_simboli_non_sono_testo_modificabile() {
     let runs = extract_runs(&doc, 1).unwrap();
     assert_eq!(runs.len(), 1, "{runs:?}");
     assert_eq!(runs[0].text, "Hello World è");
+    // ma si trova tra tutte le righe, segnato come simbolo, per poterlo spostare o eliminare
+    let all = docbuilder_pdf::textedit::extract_all_runs(&doc, 1).unwrap();
+    assert_eq!(all.iter().filter(|r| r.symbol).count(), 1, "{all:?}");
+    assert!(!all[0].symbol);
 }

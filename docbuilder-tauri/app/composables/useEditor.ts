@@ -3,7 +3,7 @@ import type { ContentItem, ContentPath, DocInfo, Field, FieldKind, FieldOp, Fiel
 import { PX_PER_PT, clampRect, moveRect, normalize, round2, snap } from '~/utils/geometry'
 import { clampGroupDelta, contains, intersects, isBorderOf, isContentKey, itemBounds, itemKey, itemMoved, pathKey, redoTarget, runBounds, runKey as contentRunKey, undoTarget, widgetKey } from '~/utils/selection'
 import type { Obstacle } from '~/utils/textFit'
-import { historyFromRequest, reduceContentOffsets, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
+import { historyFromRequest, reduceContentDeleted, reduceContentOffsets, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
 import { planShift } from '~/utils/textFit'
 import { loadPdfjs } from '~/utils/pdfjs'
 import { errorMessage, useBackend } from './useBackend'
@@ -83,6 +83,8 @@ const fields = computed(() => (info.value ? reduceFields(info.value.fields, hist
 const textEdits = computed(() => reduceTextEdits(history.value, cursor.value))
 /** Spostamenti totali di righe di testo e tracciati originali, per chiave `r:<pagina>:<riga>` e `p:<pagina>:<tracciato>` */
 const contentOffsets = computed(() => reduceContentOffsets(history.value, cursor.value))
+/** Chiavi delle righe, dei tracciati e delle immagini originali eliminati */
+const contentDeleted = computed(() => reduceContentDeleted(history.value, cursor.value))
 const dirty = computed(() => cursor.value !== savedCursor.value)
 const canUndo = computed(() => cursor.value > 0)
 const canRedo = computed(() => cursor.value < history.value.length)
@@ -188,7 +190,7 @@ function groupKeyExists(key: string) {
     const w = fields.value.get(m[1]!)?.widgets[Number(m[2])]
     return !!w && posByKey.value.has(w.page)
   }
-  if (isContentKey(key)) return posByKey.value.has(Number(key.split(':')[1]))
+  if (isContentKey(key)) return posByKey.value.has(Number(key.split(':')[1])) && !contentDeleted.value.has(key)
   const it = items.value.find(i => itemKey(i.id) === key)
   return !!it && posByKey.value.has(it.page)
 }
@@ -670,10 +672,12 @@ function selectInRect(position: number, rect: Rect, additive: boolean) {
   // altrimenti le cornici grandi verrebbero sempre prese
   const page = keyAt(position)
   for (const r of runs.value.get(page) ?? []) {
-    if (contains(rect, contentRect('run', page, r.index, runBounds(r)))) keys.add(contentRunKey(page, r.index))
+    const k = contentRunKey(page, r.index)
+    if (!contentDeleted.value.has(k) && contains(rect, contentRect('run', page, r.index, runBounds(r)))) keys.add(k)
   }
   for (const p of paths.value.get(page) ?? []) {
-    if (contains(rect, contentRect('path', page, p.index, p.rect))) keys.add(pathKey(page, p.index))
+    const k = pathKey(page, p.index)
+    if (!contentDeleted.value.has(k) && contains(rect, contentRect('path', page, p.index, p.rect))) keys.add(k)
   }
   setGroup(keys)
 }
@@ -765,19 +769,19 @@ function beginGroupDrag(e: PointerEvent, scale: number) {
   window.addEventListener('pointerup', onUp, { once: true })
 }
 
-/** Elimina tutti gli elementi selezionati (un campo con più widget si elimina intero). */
+/** Elimina tutti gli elementi selezionati, anche righe, linee e immagini del documento (un campo con più widget si elimina intero). */
 function deleteSelection() {
   const fieldIds = new Set<string>()
   const itemIds = new Set<string>()
   for (const m of groupMembers()) {
     if (m.widget) fieldIds.add(m.widget.id)
-    else itemIds.add(m.item!.id)
+    else if (m.item) itemIds.add(m.item.id)
   }
-  // righe di testo e tracciati originali si spostano ma non si eliminano
-  if (!fieldIds.size && !itemIds.size) return
+  const content = groupMembers().filter(m => m.content)
   const ops: HistoryOp[] = [
     ...[...fieldIds].map(id => ({ kind: 'field', op: { type: 'delete', id, border: deleteBorder.value } }) as HistoryOp),
-    ...[...itemIds].map(id => ({ kind: 'item', op: { type: 'delete', id } }) as HistoryOp)
+    ...[...itemIds].map(id => ({ kind: 'item', op: { type: 'delete', id } }) as HistoryOp),
+    ...content.map(m => ({ kind: 'contentDelete', target: m.content!.target, page: m.page, index: m.content!.index }) as HistoryOp)
   ]
   pushBatch(ops)
   clearSelection()
@@ -883,7 +887,7 @@ export function useEditor() {
   return {
     // stato
     info, pdf, dialogs, pageSizes, pageCount, pageList, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
-    group, groupDrag, paths, contentOffsets, loadPaths, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
+    group, groupDrag, paths, contentOffsets, contentDeleted, loadPaths, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
     toggleSelect, selectContent, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
