@@ -7,6 +7,7 @@ pub mod create;
 pub mod encoding;
 pub mod export;
 pub mod fallback;
+pub mod fonts;
 pub mod items;
 pub mod pages;
 pub mod session;

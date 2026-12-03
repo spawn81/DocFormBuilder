@@ -35,6 +35,7 @@ I file non sono firmati. Alla prima apertura:
 | Modifica testo | `T` | Clic su una riga del documento per riscriverla. |
 | Compila | `F` | Inserisce i valori direttamente nei campi. |
 | Nuovo campo | menu | Trascina sulla pagina: testo, multilinea, caselle, casella di controllo, scelta singola, menu, elenco. |
+| Stile del testo | Modifica testo | Mentre riscrivi una riga selezioni una parte e scegli grassetto, corsivo, corpo o colore dalla barra sopra la riga. Le lettere che il documento non contiene si prendono dallo stesso font installato nel computer (se lo permette), altrimenti da Carlito, Caladea o Liberation. |
 | Selezione multipla | Seleziona | Trascina un rettangolo sulla pagina oppure Maiusc/Cmd/Ctrl + clic; Cmd/Ctrl + A seleziona la pagina. Vale anche per le righe di testo, le linee, i riquadri, i simboli e le immagini del PDF originale (quelli che stanno per intero nel rettangolo, oppure clic sul bordo); Canc li elimina. Si spostano col mouse, con le frecce (Maiusc: 10 pt) o inserendo i punti nel pannello. |
 | Inserisci | menu | Casella di testo libera, linea, rettangolo (trascina sulla pagina). |
 | Pagina | menu | Aggiungi una pagina in fondo (eliminare, duplicare e riordinare: menu `…` o trascinamento nelle miniature); intestazione e piè di pagina con `{page}`, `{pages}`, `{date}`, `{title}`. |
@@ -120,7 +121,7 @@ Il numero di versione dell'app è in `docbuilder-tauri/src-tauri/tauri.conf.json
 DocBuilder è software libero: puoi ridistribuirlo e modificarlo secondo i termini della [GNU General Public License](LICENSE),
 versione 3 o successiva. Chi distribuisce versioni modificate deve renderne disponibile il codice sorgente con la stessa licenza.
 Il programma è distribuito senza alcuna garanzia.
-I font Liberation (SIL OFL 1.1) sono in `docbuilder-tauri/src-tauri/crates/docbuilder-pdf/fonts/`.
+I font Liberation, Carlito e Caladea (SIL OFL 1.1) sono in `docbuilder-tauri/src-tauri/crates/docbuilder-pdf/fonts/`, ognuno con la sua licenza.
 
 ## Test con il PDF di esempio
 

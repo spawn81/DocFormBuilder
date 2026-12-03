@@ -1,0 +1,3 @@
+# I test non devono dipendere dai font installati nel computer di chi li esegue.
+[env]
+DOCBUILDER_FONT_DIRS = "/percorso/che/non/esiste"

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { TextRun } from '#shared/types/doc'
+import type { StyleSpan, TextRun } from '#shared/types/doc'
 import { fontStyleOf } from '~/utils/geometry'
 
 const props = defineProps<{ page: number, scale: number, pageHeight: number }>()
@@ -60,17 +60,6 @@ const isEdited = (r: TextRun) => {
 const warned = computed(() => edited.value.filter(r => warning(r)))
 
 const editing = computed(() => (editingRun.value && editingRun.value.page === key.value ? runs.value.find(r => r.index === editingRun.value!.run) ?? null : null))
-const draft = ref('')
-const input = ref<HTMLInputElement | null>(null)
-
-watch(editing, async (r) => {
-  if (!r) return
-  draft.value = editor.effectiveRunText(key.value, r.index)
-  await nextTick()
-  input.value?.focus()
-  input.value?.select()
-})
-
 function open(r: TextRun) {
   if (tool.value !== 'text') return
   editor.selectedFieldId.value = null
@@ -79,13 +68,14 @@ function open(r: TextRun) {
   editingRun.value = { page: key.value, run: r.index }
 }
 
-function commit() {
+function commit(value: { text: string, styles: StyleSpan[] }) {
   const r = editing.value
   if (!r) return
-  if (draft.value !== editor.effectiveRunText(key.value, r.index)) editor.setRunText(key.value, r.index, draft.value)
+  const cur = editor.textEdits.value.get(`${key.value}:${r.index}`)
+  const same = value.text === editor.effectiveRunText(key.value, r.index) && JSON.stringify(value.styles) === JSON.stringify(cur?.styles ?? [])
+  if (!same) editor.setRunText(key.value, r.index, value.text, cur?.fitTo, value.styles)
   editingRun.value = null
 }
-
 function cancel() {
   editingRun.value = null
 }
@@ -146,16 +136,15 @@ function warning(r: TextRun) {
     </div>
 
     <!-- editor sul posto -->
-    <input
+    <RunEditor
       v-if="editing"
-      ref="input"
-      v-model="draft"
-      class="pointer-events-auto absolute z-20 rounded-[2px] bg-white whitespace-pre text-black outline-2 outline-primary"
-      :style="{ ...runStyle(editing, draft), width: `${Math.max(geometry(editing).width, draft.length * geometry(editing).px * 0.5) / (geometry(editing).style.narrow ? NARROW : 1)}px` }"
-      :aria-label="t('textlayer.testo_della_riga')"
-      @keydown.enter.prevent="commit"
-      @keydown.esc.prevent="cancel"
-      @blur="commit"
-    >
+      :key="`${key}:${editing.index}`"
+      :run="editing"
+      :text="editor.effectiveRunText(key, editing.index)"
+      :styles="editor.effectiveRunStyles(key, editing.index)"
+      :box-style="{ ...runStyle(editing, ''), width: undefined, minWidth: `${geometry(editing).width}px` }"
+      @commit="commit"
+      @cancel="cancel"
+    />
   </div>
 </template>

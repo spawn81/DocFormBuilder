@@ -146,11 +146,7 @@ impl HeaderFooter {
 }
 
 fn variant(family: &str, bold: bool, italic: bool) -> Variant {
-    Variant {
-        serif: family == "serif",
-        bold,
-        italic,
-    }
+    Variant::liberation(family == "serif", bold, italic)
 }
 
 /// Data di oggi come gg/mm/aaaa (calendario gregoriano, UTC).

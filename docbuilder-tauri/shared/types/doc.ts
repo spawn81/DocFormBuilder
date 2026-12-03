@@ -45,6 +45,8 @@ export interface TextRun {
   y: number
   width: number
   fragments: number
+  /** colore del testo (RGB da 0 a 1), se è un colore semplice */
+  color?: [number, number, number] | null
   /** solo simboli (caselle, punti elenco): si spostano ed eliminano, non si riscrivono */
   symbol?: boolean
 }
@@ -106,6 +108,23 @@ export interface TextEdit {
   dy?: number
   /** elimina la riga dalla pagina */
   delete?: boolean
+  /** stili di parti del nuovo testo */
+  styles?: StyleSpan[]
+}
+
+/** Stile di un tratto di testo: ciò che manca resta quello della riga originale */
+export interface StyleAttrs {
+  bold?: boolean
+  italic?: boolean
+  /** moltiplicatore del corpo originale */
+  scale?: number
+  color?: [number, number, number]
+}
+
+/** Stile dei caratteri `[start, end)` del nuovo testo */
+export interface StyleSpan extends StyleAttrs {
+  start: number
+  end: number
 }
 
 /** Tracciato (rettangolo, linea o figura) della pagina originale che si può selezionare e spostare */
@@ -265,7 +284,7 @@ export interface ContentOffset {
 }
 /** Voce della cronologia: una modifica di testo o un'operazione sui campi */
 type HistoryEntry
-  = | { kind: 'text', page: number, run: number, text: string, fitTo?: number }
+  = | { kind: 'text', page: number, run: number, text: string, fitTo?: number, styles?: StyleSpan[] }
     | { kind: 'item', op: ItemOp }
     | { kind: 'headerFooter', value: HeaderFooter | null }
     | { kind: 'page', size: PageSize }

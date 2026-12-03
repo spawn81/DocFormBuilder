@@ -1,5 +1,5 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { ContentItem, ContentPath, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
+import type { ContentItem, ContentPath, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, StyleSpan, Rect, TextCheck, TextRun } from '#shared/types/doc'
 import { PX_PER_PT, clampRect, moveRect, normalize, round2, snap } from '~/utils/geometry'
 import { clampGroupDelta, contains, intersects, isBorderOf, isContentKey, itemBounds, itemKey, itemMoved, pathKey, redoTarget, runBounds, runKey as contentRunKey, undoTarget, widgetKey } from '~/utils/selection'
 import type { Obstacle } from '~/utils/textFit'
@@ -348,17 +348,20 @@ const runKey = (page: number, run: number) => `${page}:${run}`
 const originalRunText = (page: number, run: number) => runs.value.get(page)?.find(r => r.index === run)?.text
 const effectiveRunText = (page: number, run: number) => textEdits.value.get(runKey(page, run))?.text ?? originalRunText(page, run) ?? ''
 
-function setRunText(page: number, run: number, text: string, fitTo?: number) {
+const effectiveRunStyles = (page: number, run: number) => textEdits.value.get(runKey(page, run))?.styles ?? []
+
+function setRunText(page: number, run: number, text: string, fitTo?: number, styles: StyleSpan[] = []) {
   const original = originalRunText(page, run)
-  if (effectiveRunText(page, run) === text && textEdits.value.get(runKey(page, run))?.fitTo === fitTo) return
-  push({ kind: 'text', page, run, text, fitTo }, `text:${page}:${run}`)
-  scheduleCheck(page, run, text, original, fitTo)
+  const cur = textEdits.value.get(runKey(page, run))
+  if (effectiveRunText(page, run) === text && cur?.fitTo === fitTo && JSON.stringify(cur?.styles ?? []) === JSON.stringify(styles)) return
+  push({ kind: 'text', page, run, text, fitTo, styles }, `text:${page}:${run}`)
+  scheduleCheck(page, run, text, original, fitTo, styles)
 }
 
-function scheduleCheck(page: number, run: number, text: string, original?: string, fitTo?: number) {
+function scheduleCheck(page: number, run: number, text: string, original?: string, fitTo?: number, styles: StyleSpan[] = []) {
   const key = runKey(page, run)
   clearTimeout(checkTimers.get(key))
-  if (text === original) {
+  if (text === original && !styles.length) {
     const m = new Map(checks.value)
     m.delete(key)
     checks.value = m
@@ -366,7 +369,7 @@ function scheduleCheck(page: number, run: number, text: string, original?: strin
   }
   checkTimers.set(key, setTimeout(async () => {
     try {
-      const c = await useBackend().checkTextEdit({ page: specOf(page)?.source ?? page, run, text, fitTo })
+      const c = await useBackend().checkTextEdit({ page: specOf(page)?.source ?? page, run, text, fitTo, styles })
       const m = new Map(checks.value)
       m.set(key, c)
       checks.value = m
@@ -445,11 +448,11 @@ function activeCollisions(page: number, run: number) {
 
 function fitRun(page: number, run: number) {
   const a = activeCollisions(page, run)
-  if (a?.available) setRunText(page, run, effectiveRunText(page, run), a.available)
+  if (a?.available) setRunText(page, run, effectiveRunText(page, run), a.available, effectiveRunStyles(page, run))
 }
 
 function unfitRun(page: number, run: number) {
-  setRunText(page, run, effectiveRunText(page, run), undefined)
+  setRunText(page, run, effectiveRunText(page, run), undefined, effectiveRunStyles(page, run))
 }
 
 /** Sposta a destra (restringendoli se serve) i campi coperti dal testo. Restituisce false se non c'è spazio. */
@@ -890,7 +893,7 @@ export function useEditor() {
     group, groupDrag, paths, contentOffsets, contentDeleted, loadPaths, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
-    toggleSelect, selectContent, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
+    toggleSelect, selectContent, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, effectiveRunStyles, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
     activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames

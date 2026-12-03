@@ -93,6 +93,8 @@ impl Session {
             return Err("Il file supera il limite di 200 MB.".into());
         }
         let bytes = std::fs::read(path).map_err(|e| format!("Impossibile leggere il file: {e}"))?;
+        // legge in secondo piano i font installati, da usare se servono lettere che nel documento mancano
+        crate::fonts::warm_up();
         let mut doc = Document::load_mem(&bytes).map_err(open_error)?;
         if doc.is_encrypted() {
             return Err("Il PDF è protetto da password e non può essere aperto.".into());

@@ -380,6 +380,8 @@ struct GState {
     tl: f64,
     /// ritagli rettangolari attivi (annidati): indice dell'operatore `re`, rettangolo [x, y, w, h] e CTM
     clips: Vec<(usize, [f64; 4], M)>,
+    /// operatori che impostano il colore di riempimento (`g`, `rg`, `k`, oppure `cs` e `sc`)
+    fill: Vec<Operation>,
 }
 
 impl Default for GState {
@@ -393,6 +395,7 @@ impl Default for GState {
             tz: 100.0,
             tl: 0.0,
             clips: vec![],
+            fill: vec![],
         }
     }
 }
@@ -419,6 +422,7 @@ struct Fragment {
     /// matrice del testo e della riga nel momento in cui il frammento viene mostrato
     tm: M,
     tlm: M,
+    fill: Vec<Operation>,
 }
 
 fn show_bytes(ops: &[Object]) -> Vec<u8> {
@@ -527,6 +531,15 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
                     gs.size = s
                 }
             }
+            "g" | "rg" | "k" | "cs" => gs.fill = vec![op.clone()],
+            "sc" | "scn" => {
+                if gs.fill.first().is_some_and(|o| o.operator == "cs") {
+                    gs.fill.truncate(1);
+                    gs.fill.push(op.clone());
+                } else {
+                    gs.fill = vec![op.clone()];
+                }
+            }
             "Tc" if !a.is_empty() => gs.tc = a[0],
             "Tw" if !a.is_empty() => gs.tw = a[0],
             "Tz" if !a.is_empty() => gs.tz = a[0],
@@ -581,6 +594,7 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
                         clips: gs.clips.clone(),
                         tm,
                         tlm,
+                        fill: gs.fill.clone(),
                     });
                 }
                 tm = mul(translate(adv, 0.0), tm);
@@ -630,6 +644,8 @@ pub struct TextRun {
     pub fragments: usize,
     /// solo simboli (caselle, punti elenco): si possono spostare ed eliminare, non riscrivere
     pub symbol: bool,
+    /// colore del testo (RGB), se è un colore semplice
+    pub color: Option<[f64; 3]>,
 }
 
 /// Distanza massima (in corpi del font) tra due frammenti della stessa riga.
@@ -753,6 +769,7 @@ pub fn extract_all_runs(doc: &Document, page: u32) -> Result<Vec<TextRun>, TextE
                 width: last.end_x - first.x,
                 fragments: r.len(),
                 symbol,
+                color: rgb_of(&first.fill),
             })
         })
         .collect())
@@ -776,6 +793,52 @@ impl ReplaceOutcome {
     }
 }
 
+/// Stile di un tratto di testo scritto di nuovo. Ciò che non è indicato resta quello della riga originale.
+#[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Style {
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    /// moltiplicatore del corpo originale
+    pub scale: Option<f64>,
+    pub color: Option<[f64; 3]>,
+}
+impl Style {
+    fn is_plain(&self) -> bool {
+        *self == Style::default()
+    }
+}
+/// Stile di un intervallo di caratteri `[start, end)` del nuovo testo.
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StyleSpan {
+    pub start: usize,
+    pub end: usize,
+    #[serde(flatten)]
+    pub style: Style,
+}
+/// Stile di ogni carattere del testo, dagli intervalli (se si sovrappongono, vale l'ultimo per ogni campo).
+fn char_styles(spans: &[StyleSpan], len: usize) -> Vec<Style> {
+    let mut out = vec![Style::default(); len];
+    for sp in spans {
+        for st in out.iter_mut().take(sp.end.min(len)).skip(sp.start) {
+            if sp.style.bold.is_some() {
+                st.bold = sp.style.bold;
+            }
+            if sp.style.italic.is_some() {
+                st.italic = sp.style.italic;
+            }
+            if sp.style.scale.is_some() {
+                st.scale = sp.style.scale;
+            }
+            if sp.style.color.is_some() {
+                st.color = sp.style.color;
+            }
+        }
+    }
+    out
+}
+
 /// Modifica richiesta: `run` è l'indice restituito da `extract_runs` sul documento originale.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -794,6 +857,9 @@ pub struct Edit {
     /// Elimina la riga dalla pagina (il resto del testo non si sposta).
     #[serde(default)]
     pub delete: bool,
+    /// Stili di parti del nuovo testo (grassetto, corsivo, corpo, colore).
+    #[serde(default)]
+    pub styles: Vec<StyleSpan>,
 }
 
 /// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
@@ -804,9 +870,87 @@ pub struct TextEditor {
     font_suffix: String,
 }
 
+/// Font da provare per ogni combinazione di grassetto e corsivo richiesta.
+type StyledCandidates =
+    std::collections::HashMap<(Option<bool>, Option<bool>), Vec<(Variant, f64)>>;
+/// Un pezzo del testo riscritto: codici del font originale o caratteri di un altro font, con corpo e colore.
 enum Seg {
-    Orig(Vec<u32>),
-    Fallback(Variant, f64, String),
+    Orig {
+        codes: Vec<u32>,
+        scale: f64,
+        color: Option<[f64; 3]>,
+    },
+    Face {
+        var: Variant,
+        hs: f64,
+        text: String,
+        scale: f64,
+        color: Option<[f64; 3]>,
+    },
+}
+fn push_codes(segs: &mut Vec<Seg>, c: u32, scale: f64, color: Option<[f64; 3]>) {
+    match segs.last_mut() {
+        Some(Seg::Orig {
+            codes,
+            scale: s,
+            color: col,
+        }) if *s == scale && *col == color => codes.push(c),
+        _ => segs.push(Seg::Orig {
+            codes: vec![c],
+            scale,
+            color,
+        }),
+    }
+}
+fn push_face(
+    segs: &mut Vec<Seg>,
+    var: Variant,
+    hs: f64,
+    ch: char,
+    scale: f64,
+    color: Option<[f64; 3]>,
+) {
+    match segs.last_mut() {
+        Some(Seg::Face {
+            var: v,
+            text,
+            scale: s,
+            color: col,
+            ..
+        }) if *v == var && *s == scale && *col == color => text.push(ch),
+        _ => segs.push(Seg::Face {
+            var,
+            hs,
+            text: ch.to_string(),
+            scale,
+            color,
+        }),
+    }
+}
+/// Colore RGB degli operatori di riempimento, se sono `g`, `rg` o `k`. Senza operatori è nero.
+fn rgb_of(fill: &[Operation]) -> Option<[f64; 3]> {
+    let Some(op) = fill.first() else {
+        return Some([0.0, 0.0, 0.0]);
+    };
+    let n = nums(&op.operands);
+    match (op.operator.as_str(), n.as_slice()) {
+        ("g", [v]) => Some([*v, *v, *v]),
+        ("rg", [r, g, b]) => Some([*r, *g, *b]),
+        ("k", [c, m, y, k]) => Some([
+            (1.0 - c) * (1.0 - k),
+            (1.0 - m) * (1.0 - k),
+            (1.0 - y) * (1.0 - k),
+        ]),
+        _ => None,
+    }
+}
+/// Operatori per impostare il colore del testo; senza colore ripristinano quello originale.
+fn color_ops(color: Option<[f64; 3]>, original: &[Operation]) -> Vec<Operation> {
+    match color {
+        Some(c) => vec![Operation::new("rg", c.iter().map(|v| real(*v)).collect())],
+        None if original.is_empty() => vec![Operation::new("g", vec![0.into()])],
+        None => original.to_vec(),
+    }
 }
 
 impl TextEditor {
@@ -877,12 +1021,13 @@ impl TextEditor {
                     }
                     continue;
                 }
+                let styles = char_styles(&edit.styles, edit.text.chars().count());
                 let out = match edit.fit_to {
                     Some(avail) => {
                         // prova senza restringere: se non entra, riscrive la riga stretta
                         let mut scratch = Default::default();
                         let natural =
-                            self.edit_run(pid, &an, run, &edit.text, None, &mut scratch)?;
+                            self.edit_run(pid, &an, run, &edit.text, &styles, None, &mut scratch)?;
                         if natural.new_width > avail + 0.5 && natural.new_width > 0.0 {
                             let s = (avail / natural.new_width).clamp(0.0, 1.0);
                             let tz = s.max(MIN_TZ);
@@ -892,14 +1037,25 @@ impl TextEditor {
                                 &an,
                                 run,
                                 &edit.text,
+                                &styles,
                                 Some((tz, size)),
                                 &mut replacement,
                             )?
                         } else {
-                            self.edit_run(pid, &an, run, &edit.text, None, &mut replacement)?
+                            self.edit_run(
+                                pid,
+                                &an,
+                                run,
+                                &edit.text,
+                                &styles,
+                                None,
+                                &mut replacement,
+                            )?
                         }
                     }
-                    None => self.edit_run(pid, &an, run, &edit.text, None, &mut replacement)?,
+                    None => {
+                        self.edit_run(pid, &an, run, &edit.text, &styles, None, &mut replacement)?
+                    }
                 };
                 outcomes[ei] = Some(out);
             }
@@ -946,33 +1102,42 @@ impl TextEditor {
             .collect())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn edit_run(
         &mut self,
         pid: ObjectId,
         an: &Analysis,
         run: &[usize],
         new_text: &str,
+        styles: &[Style],
         fit: Option<(f64, f64)>,
         replacement: &mut std::collections::HashMap<usize, Vec<Operation>>,
     ) -> Result<ReplaceOutcome, TextEditError> {
         let refs = char_refs(an, run);
         let old: Vec<&str> = refs.iter().map(|r| r.text.as_str()).collect();
-        let new: Vec<String> = new_text.chars().map(|c| c.to_string()).collect();
-
+        let new: Vec<(String, Style)> = new_text
+            .chars()
+            .enumerate()
+            .map(|(i, c)| (c.to_string(), styles.get(i).copied().unwrap_or_default()))
+            .collect();
+        // un carattere uguale ma con uno stile nuovo va riscritto
+        let same = |o: &str, n: &(String, Style)| o == n.0 && n.1.is_plain();
         let max_common = old.len().min(new.len());
         let mut p = 0;
-        while p < max_common && old[p] == new[p] {
+        while p < max_common && same(old[p], &new[p]) {
             p += 1
         }
         let mut sfx = 0;
-        while sfx < max_common - p && old[old.len() - 1 - sfx] == new[new.len() - 1 - sfx] {
+        while sfx < max_common - p && same(old[old.len() - 1 - sfx], &new[new.len() - 1 - sfx]) {
             sfx += 1
         }
         // restringendo, tutta la riga viene riscritta nel primo frammento
         let (p, sfx) = if fit.is_some() { (0, 0) } else { (p, sfx) };
         let (old_lo, old_hi) = (p, old.len() - sfx);
-        let inserted: String = new[p..new.len() - sfx].concat();
-
+        let inserted: Vec<(char, Style)> = new[p..new.len() - sfx]
+            .iter()
+            .map(|(c, st)| (c.chars().next().unwrap(), *st))
+            .collect();
         let first_frag = &an.fragments[run[0]];
         let old_width = an.fragments[*run.last().unwrap()].end_x - first_frag.x;
         if old_lo == old_hi && inserted.is_empty() {
@@ -1010,29 +1175,30 @@ impl TextEditor {
                 .fonts
                 .get(&f.font)
                 .ok_or_else(|| TextEditError::Pdf("font non trovato".into()))?;
-            let (variant, hscale) = Variant::from_base_font(&font.base_font);
-
-            // segmenti: codici originali, con il testo inserito diviso tra font originale e di ripiego
+            let cands = Variant::candidates(&font.base_font, None, None);
+            let mut styled_cands: StyledCandidates = Default::default();
+            // segmenti: codici originali, con il testo inserito diviso tra font originale e altri font
             let codes = font.codes(&f.bytes);
             let mut segs: Vec<Seg> = vec![];
-            let mut push_orig = |segs: &mut Vec<Seg>, c: u32| match segs.last_mut() {
-                Some(Seg::Orig(v)) => v.push(c),
-                _ => segs.push(Seg::Orig(vec![c])),
-            };
-            let insert_here = |segs: &mut Vec<Seg>,
-                               push_orig: &mut dyn FnMut(&mut Vec<Seg>, u32)|
-             -> Result<(), TextEditError> {
+            let mut insert_here = |segs: &mut Vec<Seg>| -> Result<(), TextEditError> {
                 let mut missing = vec![];
-                for ch in inserted.chars() {
-                    if let Some(c) = font.inverse.get(&ch) {
-                        push_orig(segs, *c);
-                    } else if FallbackUse::has_glyph(variant, ch) {
-                        match segs.last_mut() {
-                            Some(Seg::Fallback(_, _, t)) => t.push(ch),
-                            _ => segs.push(Seg::Fallback(variant, hscale, ch.to_string())),
-                        }
+                for (ch, st) in &inserted {
+                    let (scale, color) = (st.scale.unwrap_or(1.0), st.color);
+                    let wants_font = st.bold.is_some() || st.italic.is_some();
+                    if !wants_font && let Some(c) = font.inverse.get(ch) {
+                        push_codes(segs, *c, scale, color);
+                        continue;
+                    }
+                    let list: &Vec<(Variant, f64)> = if wants_font {
+                        styled_cands.entry((st.bold, st.italic)).or_insert_with(|| {
+                            Variant::candidates(&font.base_font, st.bold, st.italic)
+                        })
                     } else {
-                        missing.push(ch);
+                        &cands
+                    };
+                    match list.iter().find(|(v, _)| FallbackUse::has_glyph(*v, *ch)) {
+                        Some(&(var, hs)) => push_face(segs, var, hs, *ch, scale, color),
+                        None => missing.push(*ch),
                     }
                 }
                 if missing.is_empty() {
@@ -1044,17 +1210,16 @@ impl TextEditor {
             let mut inserted_done = k != target_k;
             for (pos, c) in codes.iter().enumerate() {
                 if !inserted_done && pos == insert_pos {
-                    insert_here(&mut segs, &mut push_orig)?;
+                    insert_here(&mut segs)?;
                     inserted_done = true;
                 }
                 if !drop.contains(&pos) {
-                    push_orig(&mut segs, *c);
+                    push_codes(&mut segs, *c, 1.0, None);
                 }
             }
             if !inserted_done {
-                insert_here(&mut segs, &mut push_orig)?;
+                insert_here(&mut segs)?;
             }
-
             // operatori; con la riga stretta il frammento di destinazione usa corpo e larghezza ridotti
             let (tz_f, sz_f) = if k == target_k {
                 fit.unwrap_or((1.0, 1.0))
@@ -1073,7 +1238,6 @@ impl TextEditor {
             let th = f.tz / 100.0;
             let mut ops: Vec<Operation> = vec![];
             let mut new_adv = 0.0;
-            let mut in_fallback = false;
             let font_name = f.font.clone();
             if scaled {
                 ops.push(Operation::new(
@@ -1085,30 +1249,62 @@ impl TextEditor {
                 ));
                 ops.push(Operation::new("Tz", vec![Object::Real(base_tz as f32)]));
             }
+            // stato corrente: font (None = originale), scala orizzontale, moltiplicatore del corpo, colore
+            let mut cur: (Option<Variant>, f64, f64) = (None, 1.0, 1.0);
+            let mut cur_color: Option<[f64; 3]> = None;
             for seg in &segs {
+                let (var, hs, scale, color) = match seg {
+                    Seg::Orig { scale, color, .. } => (None, 1.0, *scale, *color),
+                    Seg::Face {
+                        var,
+                        hs,
+                        scale,
+                        color,
+                        ..
+                    } => (Some(*var), *hs, *scale, *color),
+                };
+                if (var, hs, scale) != cur {
+                    let name = var
+                        .map(|v| self.font_resource(v))
+                        .unwrap_or_else(|| font_name.clone());
+                    ops.push(Operation::new(
+                        "Tf",
+                        vec![Object::Name(name), Object::Real((base_size * scale) as f32)],
+                    ));
+                    ops.push(Operation::new(
+                        "Tz",
+                        vec![Object::Real((base_tz * hs) as f32)],
+                    ));
+                    cur = (var, hs, scale);
+                }
+                if color != cur_color {
+                    ops.extend(color_ops(color, &f.fill));
+                    cur_color = color;
+                }
                 match seg {
-                    Seg::Orig(v) => {
-                        if in_fallback {
-                            ops.push(Operation::new(
-                                "Tf",
-                                vec![
-                                    Object::Name(font_name.clone()),
-                                    Object::Real(base_size as f32),
-                                ],
-                            ));
-                            ops.push(Operation::new("Tz", vec![Object::Real(base_tz as f32)]));
-                            in_fallback = false;
-                        }
+                    Seg::Orig {
+                        codes: v, scale, ..
+                    } => {
                         let bytes: Vec<u8> = if font.two_byte {
                             v.iter().flat_map(|c| (*c as u16).to_be_bytes()).collect()
                         } else {
                             v.iter().map(|c| *c as u8).collect()
                         };
                         let obj = pdf_string(bytes);
-                        new_adv += advance_of(font, &orig_state, std::slice::from_ref(&obj));
+                        let st = GState {
+                            size: base_size * scale,
+                            ..orig_state.clone()
+                        };
+                        new_adv += advance_of(font, &st, std::slice::from_ref(&obj));
                         ops.push(Operation::new("TJ", vec![Object::Array(vec![obj])]));
                     }
-                    Seg::Fallback(var, hs, text) => {
+                    Seg::Face {
+                        var,
+                        hs,
+                        text,
+                        scale,
+                        ..
+                    } => {
                         used_fallback = true;
                         let fb = self
                             .fallbacks
@@ -1120,36 +1316,29 @@ impl TextEditor {
                         for ch in text.chars() {
                             let cid = fb.cid(ch).expect("glifo verificato");
                             bytes.extend_from_slice(&cid.to_be_bytes());
-                            w += (FallbackUse::width(*var, ch).unwrap_or(0.0) / 1000.0 * base_size
+                            w += (FallbackUse::width(*var, ch).unwrap_or(0.0) / 1000.0
+                                * base_size
+                                * scale
                                 + f.tc)
                                 * (base_tz * hs / 100.0);
                         }
                         new_adv += w;
                         ops.push(Operation::new(
-                            "Tf",
-                            vec![
-                                Object::Name(self.font_resource(*var)),
-                                Object::Real(base_size as f32),
-                            ],
-                        ));
-                        ops.push(Operation::new(
-                            "Tz",
-                            vec![Object::Real((base_tz * hs) as f32)],
-                        ));
-                        ops.push(Operation::new(
                             "TJ",
                             vec![Object::Array(vec![pdf_string(bytes)])],
                         ));
-                        in_fallback = true;
                     }
                 }
             }
-            if in_fallback || scaled {
+            if cur != (None, 1.0, 1.0) || scaled {
                 ops.push(Operation::new(
                     "Tf",
                     vec![Object::Name(font_name.clone()), Object::Real(f.size as f32)],
                 ));
                 ops.push(Operation::new("Tz", vec![Object::Real(f.tz as f32)]));
+            }
+            if cur_color.is_some() {
+                ops.extend(color_ops(None, &f.fill));
             }
             let compensation = -(f.advance - new_adv) / (f.size * th) * 1000.0;
             if compensation.abs() > 1e-6 || ops.is_empty() {

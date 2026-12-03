@@ -79,7 +79,7 @@ export function reduceFields(base: Field[], history: HistoryOp[], count: number)
 
 export function reduceTextEdits(history: HistoryOp[], count: number): Map<string, TextEdit> {
   const m = new Map<string, TextEdit>()
-  for (const h of history.slice(0, count)) if (h.kind === 'text') m.set(`${h.page}:${h.run}`, { page: h.page, run: h.run, text: h.text, fitTo: h.fitTo })
+  for (const h of history.slice(0, count)) if (h.kind === 'text') m.set(`${h.page}:${h.run}`, { page: h.page, run: h.run, text: h.text, fitTo: h.fitTo, ...(h.styles?.length ? { styles: h.styles } : {}) })
   return m
 }
 
@@ -161,7 +161,7 @@ export function reduceContentDeleted(history: HistoryOp[], count: number): Set<s
 export function toExportRequest(history: HistoryOp[], count: number, base: { w: number, h: number }[], original: (page: number, run: number) => string | undefined): ExportRequest {
   const pages = reducePages(history, count, base)
   const keys = new Set(pages.map(p => p.key))
-  const textEdits = [...reduceTextEdits(history, count).values()].filter(e => keys.has(e.page) && original(e.page, e.run) !== e.text)
+  const textEdits = [...reduceTextEdits(history, count).values()].filter(e => keys.has(e.page) && (original(e.page, e.run) !== e.text || !!e.styles?.length))
   const contentMoves: ContentMove[] = []
   const deleted = reduceContentDeleted(history, count)
   for (const k of deleted) {
@@ -210,7 +210,7 @@ export function historyFromRequest(r: ExportRequest): HistoryOp[] {
     ...(r.fieldOps ?? []).map(op => ({ kind: 'field', op }) as HistoryOp),
     ...(r.items ?? []).map(item => ({ kind: 'item', op: { type: 'add', item } }) as HistoryOp),
     ...(r.headerFooter ? [{ kind: 'headerFooter', value: r.headerFooter } as HistoryOp] : []),
-    ...(r.textEdits ?? []).filter(t => !t.delete).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp),
+    ...(r.textEdits ?? []).filter(t => !t.delete).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo, styles: t.styles }) as HistoryOp),
     ...(r.textEdits ?? []).filter(t => t.delete).map(t => ({ kind: 'contentDelete', target: 'run', page: t.page, index: t.run }) as HistoryOp),
     ...(r.contentMoves ?? []).filter(m => m.delete).map(m => ({ kind: 'contentDelete', target: 'path', page: m.page, index: m.index }) as HistoryOp),
     ...(r.textEdits ?? []).filter(t => t.dx || t.dy).map(t => ({ kind: 'content', move: { target: 'run', page: t.page, index: t.run, dx: t.dx ?? 0, dy: t.dy ?? 0 } }) as HistoryOp),

@@ -1,4 +1,4 @@
-//! Font di ripiego (Liberation Sans/Serif) per i caratteri che il font originale non contiene.
+//! Font di ripiego (installati o inclusi) per i caratteri che il font originale non contiene.
 //!
 //! I CID sono assegnati al momento della scrittura del testo (stesso remapper usato poi dal
 //! subsetter), quindi le stringhe scritte restano valide quando il font viene incorporato.
@@ -6,77 +6,7 @@ use lopdf::{Dictionary, Document, Object, ObjectId, Stream, StringFormat, dictio
 use std::collections::{BTreeMap, BTreeSet};
 use subsetter::{GlyphRemapper, subset};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Variant {
-    pub serif: bool,
-    pub bold: bool,
-    pub italic: bool,
-}
-
-/// Arial Narrow ha circa l'82% della larghezza di Arial.
-pub const NARROW_SCALE: f64 = 0.82;
-
-impl Variant {
-    /// Sceglie la variante dal nome PostScript del font originale (`ABCDEF+ArialNarrow-Bold`).
-    /// Restituisce anche il fattore di scala orizzontale.
-    pub fn from_base_font(name: &str) -> (Self, f64) {
-        let n = name.rsplit('+').next().unwrap_or(name).to_lowercase();
-        let serif = n.contains("times")
-            || n.contains("serif")
-            || n.contains("minion")
-            || n.contains("georgia");
-        let bold = n.contains("bold")
-            || n.contains("black")
-            || n.contains("heavy")
-            || n.contains("semibold");
-        let italic = n.contains("italic") || n.contains("oblique");
-        let narrow = n.contains("narrow") || n.contains("condensed");
-        (
-            Self {
-                serif,
-                bold,
-                italic,
-            },
-            if narrow { NARROW_SCALE } else { 1.0 },
-        )
-    }
-
-    pub fn resource_name(&self) -> String {
-        format!(
-            "DBF{}{}{}",
-            if self.serif { 'T' } else { 'S' },
-            if self.bold { 'B' } else { 'R' },
-            if self.italic { 'I' } else { 'N' }
-        )
-    }
-
-    fn data(&self) -> &'static [u8] {
-        match (self.serif, self.bold, self.italic) {
-            (false, false, false) => include_bytes!("../fonts/LiberationSans-Regular.ttf"),
-            (false, true, false) => include_bytes!("../fonts/LiberationSans-Bold.ttf"),
-            (false, false, true) => include_bytes!("../fonts/LiberationSans-Italic.ttf"),
-            (false, true, true) => include_bytes!("../fonts/LiberationSans-BoldItalic.ttf"),
-            (true, false, false) => include_bytes!("../fonts/LiberationSerif-Regular.ttf"),
-            (true, true, false) => include_bytes!("../fonts/LiberationSerif-Bold.ttf"),
-            (true, false, true) => include_bytes!("../fonts/LiberationSerif-Italic.ttf"),
-            (true, true, true) => include_bytes!("../fonts/LiberationSerif-BoldItalic.ttf"),
-        }
-    }
-
-    fn base_name(&self) -> String {
-        format!(
-            "Liberation{}-{}",
-            if self.serif { "Serif" } else { "Sans" },
-            match (self.bold, self.italic) {
-                (false, false) => "Regular",
-                (true, false) => "Bold",
-                (false, true) => "Italic",
-                (true, true) => "BoldItalic",
-            }
-        )
-    }
-}
-
+pub use crate::fonts::{NARROW_SCALE, Variant};
 /// Stato di un font di ripiego durante la modifica di un documento.
 pub struct FallbackUse {
     pub(crate) variant: Variant,
@@ -98,10 +28,7 @@ impl FallbackUse {
 
     /// Gid del carattere nel font di ripiego, se presente.
     pub fn has_glyph(variant: Variant, ch: char) -> bool {
-        ttf_parser::Face::parse(variant.data(), 0)
-            .ok()
-            .and_then(|f| f.glyph_index(ch))
-            .is_some()
+        variant.face().and_then(|f| f.glyph_index(ch)).is_some()
     }
 
     /// Assegna (o recupera) il CID del carattere.
@@ -109,7 +36,7 @@ impl FallbackUse {
         if let Some((_, cid)) = self.chars.get(&ch) {
             return Some(*cid);
         }
-        let face = ttf_parser::Face::parse(self.variant.data(), 0).ok()?;
+        let face = self.variant.face()?;
         let gid = face.glyph_index(ch)?.0;
         let cid = self.remapper.remap(gid);
         self.chars.insert(ch, (gid, cid));
@@ -118,7 +45,7 @@ impl FallbackUse {
 
     /// Larghezza in millesimi di em.
     pub fn width(variant: Variant, ch: char) -> Option<f64> {
-        let face = ttf_parser::Face::parse(variant.data(), 0).ok()?;
+        let face = variant.face()?;
         let gid = face.glyph_index(ch)?;
         Some(face.glyph_hor_advance(gid)? as f64 * 1000.0 / face.units_per_em() as f64)
     }
@@ -130,10 +57,12 @@ impl FallbackUse {
             return Ok(());
         }
         let data = self.variant.data();
-        let face = ttf_parser::Face::parse(data, 0).map_err(|e| e.to_string())?;
+        let face =
+            ttf_parser::Face::parse(data, self.variant.face_index()).map_err(|e| e.to_string())?;
         let upem = face.units_per_em() as f64;
         let k = 1000.0 / upem;
-        let sub = subset(data, 0, &self.remapper).map_err(|e| format!("{e:?}"))?;
+        let sub = subset(data, self.variant.face_index(), &self.remapper)
+            .map_err(|e| format!("{e:?}"))?;
 
         let mut ff = Stream::new(dictionary! { "Length1" => sub.len() as i64 }, sub);
         let _ = ff.compress();
@@ -143,13 +72,13 @@ impl FallbackUse {
         let desc = dictionary! {
             "Type" => "FontDescriptor",
             "FontName" => Object::Name(self.variant.base_name().into_bytes()),
-            "Flags" => if self.variant.italic { 96 } else { 32 },
+            "Flags" => if self.variant.italic() { 96 } else { 32 },
             "FontBBox" => vec![(bbox.x_min as f64 * k).into(), (bbox.y_min as f64 * k).into(), (bbox.x_max as f64 * k).into(), (bbox.y_max as f64 * k).into()],
-            "ItalicAngle" => if self.variant.italic { -12 } else { 0 },
+            "ItalicAngle" => if self.variant.italic() { -12 } else { 0 },
             "Ascent" => (face.ascender() as f64 * k).round() as i64,
             "Descent" => (face.descender() as f64 * k).round() as i64,
             "CapHeight" => face.capital_height().map(|h| (h as f64 * k).round() as i64).unwrap_or(700),
-            "StemV" => if self.variant.bold { 140 } else { 80 },
+            "StemV" => if self.variant.bold() { 140 } else { 80 },
             "FontFile2" => ff_id,
         };
         let desc_id = doc.add_object(desc);
