@@ -35,6 +35,7 @@ I file non sono firmati. Alla prima apertura:
 | Modifica testo | `T` | Clic su una riga del documento per riscriverla. |
 | Compila | `F` | Inserisce i valori direttamente nei campi. |
 | Nuovo campo | menu | Trascina sulla pagina: testo, multilinea, caselle, casella di controllo, scelta singola, menu, elenco. |
+| Selezione multipla | Seleziona | Trascina un rettangolo sulla pagina oppure Maiusc/Cmd/Ctrl + clic; Cmd/Ctrl + A seleziona la pagina. Si spostano col mouse, con le frecce (Maiusc: 10 pt) o inserendo i punti nel pannello. |
 | Inserisci | menu | Casella di testo libera, linea, rettangolo (trascina sulla pagina). |
 | Pagina | menu | Aggiungi una pagina in fondo (eliminare, duplicare e riordinare: menu `…` o trascinamento nelle miniature); intestazione e piè di pagina con `{page}`, `{pages}`, `{date}`, `{title}`. |
 | Nuovo | pulsante | Crea un PDF da zero: formato (A4, A5, A3, Lettera, Legal), orientamento, numero di pagine. |

@@ -86,6 +86,11 @@ onBeforeUnmount(() => {
       :class="rendered ? 'opacity-100' : 'opacity-0'"
     />
     <template v-if="active">
+      <SelectionLayer
+        :page="page"
+        :scale="scale"
+        :page-height="size.h"
+      />
       <TextLayer
         :page="page"
         :scale="scale"

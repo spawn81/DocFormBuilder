@@ -18,6 +18,7 @@ export function useShortcuts() {
       e: () => editor.exportPdf()
     }
     const outside: Record<string, () => void> = {
+      'a': () => editor.selectAllOnPage(),
       'z': () => (e.shiftKey ? editor.redo() : editor.undo()),
       'y': () => editor.redo(),
       'c': () => editor.copyField(),
@@ -40,11 +41,17 @@ export function useShortcuts() {
 
   function nudge(e: KeyboardEvent) {
     const f = editor.selectedField.value
-    if (!f || editor.tool.value !== 'select' || !e.key.startsWith('Arrow')) return
+    const grouped = editor.group.value.size > 1
+    if ((!f && !grouped) || editor.tool.value !== 'select' || !e.key.startsWith('Arrow')) return
     e.preventDefault()
     const step = e.shiftKey ? 10 : 1
     const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0
     const dy = e.key === 'ArrowDown' ? -step : e.key === 'ArrowUp' ? step : 0
+    if (grouped) {
+      editor.moveSelection(dx, dy)
+      return
+    }
+    if (!f) return
     const r = f.widgets[0]!.rect
     editor.moveWidget(f.id, 0, [r[0] + dx, r[1] + dy, r[2] + dx, r[3] + dy])
   }
@@ -57,10 +64,11 @@ export function useShortcuts() {
       return
     }
     if (e.key === 'Escape') {
-      editor.selectedFieldId.value = null
-      editor.selectedRun.value = null
-      editor.selectedItemId.value = null
+      editor.clearSelection()
       editor.tool.value = 'select'
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.group.value.size > 1) {
+      e.preventDefault()
+      editor.deleteSelection()
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedItemId.value) {
       e.preventDefault()
       editor.deleteItem(editor.selectedItemId.value)

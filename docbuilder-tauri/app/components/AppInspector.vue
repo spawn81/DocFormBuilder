@@ -3,8 +3,8 @@ const editor = useEditor()
 const tab = ref<'props' | 'fields'>('props')
 const items = computed(() => [{ label: t('inspector.tab_props'), value: 'props' }, { label: t('inspector.tab_fields'), value: 'fields' }])
 
-watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.selectedItemId.value], () => {
-  if (editor.selectedFieldId.value || editor.selectedRun.value || editor.selectedItemId.value) tab.value = 'props'
+watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.selectedItemId.value, editor.group.value.size], () => {
+  if (editor.selectedFieldId.value || editor.selectedRun.value || editor.selectedItemId.value || editor.group.value.size) tab.value = 'props'
 })
 </script>
 
@@ -24,8 +24,9 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.sele
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto">
       <template v-if="tab === 'props'">
+        <GroupProperties v-if="editor.group.value.size > 1" />
         <ItemProperties
-          v-if="editor.selectedItem.value"
+          v-else-if="editor.selectedItem.value"
           :key="editor.selectedItem.value.id"
           :item="editor.selectedItem.value"
         />
@@ -47,6 +48,7 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.sele
             {{ t('inspector.nessuna_selezione') }}
           </p>
           <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.select') }}</strong> {{ t('inspector.hint_select') }}</p>
+          <p>{{ t('inspector.hint_multi') }}</p>
           <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.text') }}</strong> {{ t('inspector.hint_text') }}</p>
           <p>{{ t('inspector.with') }} <strong class="text-default">{{ t('tool.fill') }}</strong> {{ t('inspector.hint_fill') }}</p>
         </div>

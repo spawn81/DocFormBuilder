@@ -226,14 +226,15 @@ export interface ExportInfo {
 }
 
 /** Voce della cronologia: una modifica di testo o un'operazione sui campi */
-export type HistoryOp
+type HistoryEntry
   = | { kind: 'text', page: number, run: number, text: string, fitTo?: number }
     | { kind: 'item', op: ItemOp }
     | { kind: 'headerFooter', value: HeaderFooter | null }
     | { kind: 'page', size: PageSize }
     | { kind: 'pages', op: PageOp }
     | { kind: 'field', op: FieldOp }
-
+/** `batch`: le voci con lo stesso numero sono un'unica azione per annulla e ripristina */
+export type HistoryOp = HistoryEntry & { batch?: number }
 export type ItemOp
   = | { type: 'add', item: ContentItem }
     | { type: 'update', id: string, patch: Partial<ContentItem> }

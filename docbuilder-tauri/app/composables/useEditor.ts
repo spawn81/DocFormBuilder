@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
 import type { ContentItem, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
-import { PX_PER_PT, clampRect, normalize, round2 } from '~/utils/geometry'
+import { PX_PER_PT, clampRect, moveRect, normalize, round2, snap } from '~/utils/geometry'
+import { clampGroupDelta, intersects, itemBounds, itemKey, itemMoved, redoTarget, undoTarget, widgetKey } from '~/utils/selection'
 import type { Obstacle } from '~/utils/textFit'
 import { historyFromRequest, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
 import { planShift } from '~/utils/textFit'
@@ -41,6 +42,11 @@ const editingRun = ref<{ page: number, run: number } | null>(null)
 const deleteBorder = ref(true)
 const dialogs = reactive({ newDocument: false, headerFooter: false })
 const clipboard = shallowRef<Field | null>(null)
+/** Selezione multipla (due o più elementi): chiavi `f:<campo>:<widget>` e `i:<elemento>` */
+const group = ref<Set<string>>(new Set())
+/** Spostamento in corso della selezione multipla, in punti */
+const groupDrag = ref<{ dx: number, dy: number } | null>(null)
+let batchSeq = 0
 const showFieldBoxes = ref(true)
 const MERGE_KEY = 'docbuilder.mergeBorders'
 const mergeBorders = ref(typeof localStorage === 'undefined' || localStorage.getItem(MERGE_KEY) !== '0')
@@ -131,9 +137,35 @@ function pushField(op: FieldOp, key?: string) {
   push({ kind: 'field', op }, key)
 }
 
+/** Più voci che annulla e ripristina trattano come una sola. Con `key` uguale all'azione precedente la sostituisce. */
+function pushBatch(ops: HistoryOp[], key?: string) {
+  if (ops.length === 0) return
+  if (ops.length === 1) {
+    push(ops[0]!, key)
+    return
+  }
+  const h = history.value.slice(0, cursor.value)
+  const last = h.at(-1)
+  if (key && key === coalesceKey && last?.batch !== undefined) {
+    const b = last.batch
+    while (h.length && h.at(-1)!.batch === b) h.pop()
+    if (savedCursor.value > h.length) savedCursor.value = -1
+  }
+  const id = ++batchSeq
+  for (const op of ops) h.push({ ...op, batch: id })
+  while (h.length > MAX_HISTORY) {
+    h.shift()
+    savedCursor.value -= 1
+  }
+  coalesceKey = key ?? null
+  history.value = h
+  cursor.value = h.length
+  if (ops.some(affectsPage)) schedulePreview()
+}
+
 function undo() {
   if (!canUndo.value) return
-  cursor.value -= 1
+  cursor.value = undoTarget(history.value, cursor.value)
   coalesceKey = null
   revalidateSelection()
   schedulePreview()
@@ -141,13 +173,27 @@ function undo() {
 
 function redo() {
   if (!canRedo.value) return
-  cursor.value += 1
+  cursor.value = redoTarget(history.value, cursor.value)
   coalesceKey = null
   revalidateSelection()
   schedulePreview()
 }
 
+function groupKeyExists(key: string) {
+  const m = /^f:(.*):(\d+)$/.exec(key)
+  if (m) {
+    const w = fields.value.get(m[1]!)?.widgets[Number(m[2])]
+    return !!w && posByKey.value.has(w.page)
+  }
+  const it = items.value.find(i => itemKey(i.id) === key)
+  return !!it && posByKey.value.has(it.page)
+}
+
 function revalidateSelection() {
+  if (group.value.size) {
+    const alive = new Set([...group.value].filter(groupKeyExists))
+    if (alive.size !== group.value.size) setGroup(alive)
+  }
   if (selectedFieldId.value && !fields.value.has(selectedFieldId.value)) selectedFieldId.value = null
   if (selectedItemId.value && !items.value.some(i => i.id === selectedItemId.value && posByKey.value.has(i.page))) selectedItemId.value = null
   const f = selectedFieldId.value ? fields.value.get(selectedFieldId.value) : null
@@ -447,6 +493,7 @@ function deleteItem(id: string) {
 }
 
 function selectItem(id: string | null) {
+  if (group.value.size) group.value = new Set()
   selectedItemId.value = id
   if (id) {
     selectedFieldId.value = null
@@ -537,6 +584,149 @@ function duplicateField(id: string | null = selectedFieldId.value) {
   return pasteField(f?.widgets[0]?.page)
 }
 
+// ---- selezione multipla
+/** Chiavi degli elementi selezionati ora, sia che siano uno solo sia un gruppo. */
+function currentKeys(): Set<string> {
+  if (group.value.size) return new Set(group.value)
+  const keys = new Set<string>()
+  const f = selectedFieldId.value ? fields.value.get(selectedFieldId.value) : null
+  f?.widgets.forEach((_, i) => keys.add(widgetKey(f.id, i)))
+  if (selectedItemId.value) keys.add(itemKey(selectedItemId.value))
+  return keys
+}
+
+/** Imposta la selezione: da due elementi in su è un gruppo, con uno solo è la selezione normale. */
+function setGroup(keys: Set<string>) {
+  if (keys.size >= 2) {
+    group.value = keys
+    selectedFieldId.value = null
+    selectedItemId.value = null
+    selectedRun.value = null
+    return
+  }
+  group.value = new Set()
+  const k = [...keys][0]
+  if (!k) {
+    selectedFieldId.value = null
+    selectedItemId.value = null
+  } else if (k.startsWith('i:')) {
+    selectItem(k.slice(2))
+  } else {
+    selectField(/^f:(.*):\d+$/.exec(k)![1]!)
+  }
+}
+
+function clearSelection() {
+  group.value = new Set()
+  selectedFieldId.value = null
+  selectedItemId.value = null
+  selectedRun.value = null
+}
+
+/** Aggiunge o toglie un elemento dalla selezione (clic con Maiusc, Cmd o Ctrl). */
+function toggleSelect(key: string) {
+  const keys = currentKeys()
+  if (keys.has(key)) keys.delete(key)
+  else keys.add(key)
+  setGroup(keys)
+}
+
+/** Seleziona gli elementi della pagina in questa posizione che toccano il rettangolo (coordinate PDF). */
+function selectInRect(position: number, rect: Rect, additive: boolean) {
+  const keys = additive ? currentKeys() : new Set<string>()
+  for (const { field, widgetIndex } of widgetsByPage.value.get(position) ?? []) {
+    if (intersects(rect, field.widgets[widgetIndex]!.rect)) keys.add(widgetKey(field.id, widgetIndex))
+  }
+  for (const i of itemsByPage.value.get(position) ?? []) {
+    if (intersects(rect, itemBounds(i))) keys.add(itemKey(i.id))
+  }
+  setGroup(keys)
+}
+
+function selectAllOnPage(position: number = currentPage.value) {
+  const size = pageSizes.value[position - 1]
+  if (size) selectInRect(position, [0, 0, size.w, size.h], false)
+}
+
+const r2 = (v: number) => Math.round(v * 100) / 100
+
+interface Member { key: string, page: number, rect: Rect, widget?: { id: string, index: number }, item?: ContentItem }
+
+function groupMembers(): Member[] {
+  const out: Member[] = []
+  for (const key of group.value) {
+    const m = /^f:(.*):(\d+)$/.exec(key)
+    if (m) {
+      const w = fields.value.get(m[1]!)?.widgets[Number(m[2])]
+      if (w) out.push({ key, page: w.page, rect: w.rect, widget: { id: m[1]!, index: Number(m[2]) } })
+    } else {
+      const item = items.value.find(i => itemKey(i.id) === key)
+      if (item) out.push({ key, page: item.page, rect: itemBounds(item), item })
+    }
+  }
+  return out
+}
+
+const boundsOf = (members: Member[]) => members.map((m) => {
+  const spec = specOf(m.page)
+  return { rect: m.rect, pageW: spec?.width ?? Infinity, pageH: spec?.height ?? Infinity }
+})
+
+/** Sposta tutta la selezione di (dx, dy) punti PDF, senza far uscire nessun elemento dalla pagina. Un solo passo di annulla. */
+function moveSelection(dx0: number, dy0: number) {
+  const members = groupMembers()
+  const { dx, dy } = clampGroupDelta(boundsOf(members), dx0, dy0)
+  if (!dx && !dy) return
+  const ops: HistoryOp[] = members.map((m) => {
+    if (m.widget) return { kind: 'field', op: { type: 'move', id: m.widget.id, widget: m.widget.index, rect: round2(moveRect(m.rect, dx, dy)) } }
+    const moved = itemMoved(m.item!, dx, dy)
+    const patch = moved.type === 'line'
+      ? { x1: r2(moved.x1), y1: r2(moved.y1), x2: r2(moved.x2), y2: r2(moved.y2) }
+      : { rect: round2(moved.rect) }
+    return { kind: 'item', op: { type: 'update', id: m.item!.id, patch } }
+  })
+  pushBatch(ops, `group:${[...group.value].sort().join('|')}`)
+}
+
+/** Trascina tutta la selezione con il mouse; `scale` sono i pixel per punto della pagina. */
+function beginGroupDrag(e: PointerEvent, scale: number) {
+  const startX = e.clientX
+  const startY = e.clientY
+  const bounded = boundsOf(groupMembers())
+  let moved = false
+  const onMove = (ev: PointerEvent) => {
+    if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < 3) return
+    moved = true
+    const dx = snap((ev.clientX - startX) / scale, gridSize.value)
+    const dy = snap(-(ev.clientY - startY) / scale, gridSize.value)
+    groupDrag.value = clampGroupDelta(bounded, dx, dy)
+  }
+  const onUp = () => {
+    window.removeEventListener('pointermove', onMove)
+    const g = groupDrag.value
+    groupDrag.value = null
+    if (moved && g) moveSelection(g.dx, g.dy)
+  }
+  window.addEventListener('pointermove', onMove)
+  window.addEventListener('pointerup', onUp, { once: true })
+}
+
+/** Elimina tutti gli elementi selezionati (un campo con più widget si elimina intero). */
+function deleteSelection() {
+  const fieldIds = new Set<string>()
+  const itemIds = new Set<string>()
+  for (const m of groupMembers()) {
+    if (m.widget) fieldIds.add(m.widget.id)
+    else itemIds.add(m.item!.id)
+  }
+  const ops: HistoryOp[] = [
+    ...[...fieldIds].map(id => ({ kind: 'field', op: { type: 'delete', id, border: deleteBorder.value } }) as HistoryOp),
+    ...[...itemIds].map(id => ({ kind: 'item', op: { type: 'delete', id } }) as HistoryOp)
+  ]
+  pushBatch(ops)
+  clearSelection()
+}
+
 // ---- navigazione
 function goToPage(page: number) {
   const p = Math.min(Math.max(1, page), pageCount.value || 1)
@@ -545,6 +735,7 @@ function goToPage(page: number) {
 }
 
 function selectField(id: string | null) {
+  if (group.value.size) group.value = new Set()
   selectedFieldId.value = id
   if (id) {
     selectedRun.value = null
@@ -636,10 +827,10 @@ export function useEditor() {
   return {
     // stato
     info, pdf, dialogs, pageSizes, pageCount, pageList, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
-    showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
+    group, groupDrag, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
-    keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
+    toggleSelect, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
     activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames

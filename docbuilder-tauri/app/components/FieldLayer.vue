@@ -2,6 +2,7 @@
 import type { Field, FieldValue, Rect } from '#shared/types/doc'
 import type { Handle } from '~/utils/geometry'
 import { alignGuides, clampRect, moveRect, resizeRect, round2, snap } from '~/utils/geometry'
+import { widgetKey } from '~/utils/selection'
 
 const props = defineProps<{ page: number, scale: number, pageWidth: number, pageHeight: number }>()
 const editor = useEditor()
@@ -35,7 +36,12 @@ const handles: { h: Handle, style: Record<string, string>, cursor: string }[] = 
   { h: 'w', style: { left: '0', top: '50%' }, cursor: 'ew-resize' }
 ]
 
-const rectOf = (id: string, index: number, r: Rect): Rect => (drag.value && drag.value.id === id && drag.value.index === index ? drag.value.current : r)
+const rectOf = (id: string, index: number, r: Rect): Rect => {
+  if (drag.value && drag.value.id === id && drag.value.index === index) return drag.value.current
+  const g = editor.groupDrag.value
+  return g && editor.group.value.has(widgetKey(id, index)) ? moveRect(r, g.dx, g.dy) : r
+}
+const inGroup = (id: string, index: number) => editor.group.value.has(widgetKey(id, index))
 
 function boxStyle(f: Field, index: number) {
   const r = rectOf(f.id, index, f.widgets[index]!.rect)
@@ -66,6 +72,14 @@ function startDrag(e: PointerEvent, f: Field, index: number, mode: 'move' | Hand
   if (!isSelect.value || e.button !== 0) return
   e.preventDefault()
   e.stopPropagation()
+  if (mode === 'move' && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+    editor.toggleSelect(widgetKey(f.id, index))
+    return
+  }
+  if (mode === 'move' && inGroup(f.id, index)) {
+    editor.beginGroupDrag(e, s.value)
+    return
+  }
   editor.selectField(f.id)
   const origin = [...f.widgets[index]!.rect] as Rect
   drag.value = { id: f.id, index, mode, startX: e.clientX, startY: e.clientY, origin, current: origin, moved: false }
@@ -181,7 +195,7 @@ const combWidth = (f: Field, index: number) => {
       :class="[
         pw.field.border && showFieldBoxes ? '' : 'border-transparent',
         pw.field.background ? '' : (showFieldBoxes ? 'bg-primary/10 hover:bg-primary/20' : ''),
-        selectedFieldId === pw.field.id ? 'outline-2 outline-primary outline-offset-0' : 'focus-within:outline-2 focus-within:outline-primary',
+        selectedFieldId === pw.field.id || inGroup(pw.field.id, pw.widgetIndex) ? 'outline-2 outline-primary outline-offset-0' : 'focus-within:outline-2 focus-within:outline-primary',
         isSelect ? 'cursor-move' : '',
         tool === 'text' || tool === 'draw' ? 'pointer-events-none' : 'pointer-events-auto'
       ]"

@@ -2,6 +2,7 @@
 import type { ContentItem, Rect } from '#shared/types/doc'
 import type { Handle } from '~/utils/geometry'
 import { clampRect, moveRect, normalize, resizeRect, round2, snap } from '~/utils/geometry'
+import { itemKey, itemMoved } from '~/utils/selection'
 
 const props = defineProps<{ page: number, scale: number, pageWidth: number, pageHeight: number }>()
 const editor = useEditor()
@@ -45,7 +46,12 @@ interface Drag {
 }
 
 const drag = ref<Drag | null>(null)
-const shown = (i: ContentItem) => (drag.value?.id === i.id ? drag.value.current : i)
+const inGroup = (i: ContentItem) => editor.group.value.has(itemKey(i.id))
+const shown = (i: ContentItem) => {
+  if (drag.value?.id === i.id) return drag.value.current
+  const g = editor.groupDrag.value
+  return g && inGroup(i) ? itemMoved(i, g.dx, g.dy) : i
+}
 
 function boxStyle(i: ContentItem) {
   const r = bbox(shown(i))
@@ -57,6 +63,14 @@ function startDrag(e: PointerEvent, item: ContentItem, mode: Drag['mode']) {
   if (!isSelect.value || e.button !== 0) return
   e.preventDefault()
   e.stopPropagation()
+  if (mode === 'move' && (e.shiftKey || e.metaKey || e.ctrlKey)) {
+    editor.toggleSelect(itemKey(item.id))
+    return
+  }
+  if (mode === 'move' && inGroup(item)) {
+    editor.beginGroupDrag(e, s.value)
+    return
+  }
   editor.selectItem(item.id)
   drag.value = { id: item.id, mode, startX: e.clientX, startY: e.clientY, origin: item, current: item, moved: false }
   window.addEventListener('pointermove', onMove)
@@ -149,7 +163,7 @@ const label = (i: ContentItem) => (i.type === 'text' ? `${t('tool.textbox')}: ${
       class="absolute box-border"
       :class="[
         isSelect ? 'pointer-events-auto cursor-move hover:outline-1 hover:outline-primary/60' : '',
-        selectedItemId === i.id ? 'outline-2 outline-primary' : ''
+        selectedItemId === i.id || inGroup(i) ? 'outline-2 outline-primary' : ''
       ]"
       :style="boxStyle(i)"
       role="button"
