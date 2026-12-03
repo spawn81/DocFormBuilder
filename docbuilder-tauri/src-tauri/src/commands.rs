@@ -79,6 +79,15 @@ pub async fn text_runs(state: State<'_, AppState>, page: u32) -> CmdResult<Vec<T
     with_session(&state, |s| s.runs(page))
 }
 
+/// Tracciati della pagina (rettangoli, linee, figure) che si possono spostare.
+#[tauri::command]
+pub async fn content_paths(
+    state: State<'_, AppState>,
+    page: u32,
+) -> CmdResult<Vec<docbuilder_pdf::borders::ContentPath>> {
+    with_session(&state, |s| s.paths(page))
+}
+
 /// Verifica una modifica di testo senza applicarla.
 #[tauri::command]
 pub async fn check_text_edit(state: State<'_, AppState>, edit: Edit) -> CmdResult<TextCheck> {

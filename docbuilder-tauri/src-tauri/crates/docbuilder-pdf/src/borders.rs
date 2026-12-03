@@ -186,6 +186,104 @@ fn analyse(ops: &[Operation]) -> Vec<PaintedPath> {
     out
 }
 
+/// Un tracciato (rettangolo, linea o figura) della pagina che si può selezionare e spostare.
+#[derive(Debug, Clone, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentPath {
+    /// posizione nell'elenco dei tracciati della pagina originale
+    pub index: usize,
+    /// [x1, y1, x2, y2] in punti PDF
+    pub rect: [f64; 4],
+    pub filled: bool,
+    pub stroked: bool,
+    /// `rect`, `line` o `path`
+    pub kind: &'static str,
+}
+
+/// Tutti i tracciati dipinti della pagina, nell'ordine in cui compaiono nel contenuto.
+pub fn list_paths(ops: &[Operation]) -> Vec<ContentPath> {
+    let mut out = vec![];
+    for p in analyse(ops) {
+        let paint = ops[p.paint].operator.as_str();
+        let filled = matches!(paint, "B" | "B*" | "b" | "b*" | "f" | "F" | "f*");
+        let stroked = matches!(paint, "S" | "s" | "B" | "B*" | "b" | "b*");
+        for s in &p.subs {
+            let kind = if s.is_rect {
+                "rect"
+            } else if s.segments == 1 && !s.closed {
+                "line"
+            } else {
+                "path"
+            };
+            out.push(ContentPath {
+                index: out.len(),
+                rect: s.bbox,
+                filled,
+                stroked,
+                kind,
+            });
+        }
+    }
+    out
+}
+
+/// Sposta i tracciati indicati: `(indice, dx, dy)` con lo spostamento in punti di pagina.
+/// Restituisce quanti ne ha spostati. Le operazioni non vengono né aggiunte né tolte: gli indici restano validi.
+pub fn move_paths(ops: &mut [Operation], moves: &[(usize, f64, f64)]) -> usize {
+    let subs: Vec<Sub> = analyse(ops).into_iter().flat_map(|p| p.subs).collect();
+    let mut done = 0;
+    for &(idx, dx, dy) in moves {
+        let Some(s) = subs.get(idx) else { continue };
+        let m = s.ctm;
+        let det = m[0] * m[3] - m[1] * m[2];
+        if det.abs() < 1e-12 || (dx == 0.0 && dy == 0.0) {
+            continue;
+        }
+        let (tx, ty) = ((dx * m[3] - dy * m[2]) / det, (m[0] * dy - m[1] * dx) / det);
+        for op in &mut ops[s.start..s.end] {
+            // quante coppie (x, y) di coordinate ha l'operatore; `re` ha solo l'angolo e poi larghezza e altezza
+            let pairs = match op.operator.as_str() {
+                "m" | "l" | "re" => 1,
+                "v" | "y" => 2,
+                "c" => 3,
+                _ => 0,
+            };
+            for k in 0..pairs {
+                for (j, d) in [(2 * k, tx), (2 * k + 1, ty)] {
+                    if let Some(v) = op.operands.get(j).and_then(num) {
+                        op.operands[j] = Object::Real((v + d) as f32);
+                    }
+                }
+            }
+        }
+        done += 1;
+    }
+    done
+}
+
+/// Come `move_paths`, sul contenuto della pagina `page_id` del documento.
+pub fn move_paths_on_page(
+    doc: &mut Document,
+    page_id: ObjectId,
+    moves: &[(usize, f64, f64)],
+) -> Result<usize, lopdf::Error> {
+    let mut content = Content::decode(&doc.get_page_content(page_id))?;
+    let n = move_paths(&mut content.operations, moves);
+    if n > 0 {
+        doc.change_page_content(page_id, content.encode()?)?;
+    }
+    Ok(n)
+}
+
+pub fn list_paths_on_page(
+    doc: &Document,
+    page_id: ObjectId,
+) -> Result<Vec<ContentPath>, lopdf::Error> {
+    Ok(list_paths(
+        &Content::decode(&doc.get_page_content(page_id))?.operations,
+    ))
+}
+
 /// Solo per esplorare i documenti: descrive i tracciati dipinti vicini a `rect`.
 #[doc(hidden)]
 pub fn debug_paths(ops: &[Operation], rect: [f64; 4], margin: f64) -> Vec<String> {

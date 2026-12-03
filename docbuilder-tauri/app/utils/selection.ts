@@ -1,9 +1,30 @@
-import type { ContentItem, HistoryOp, Rect } from '#shared/types/doc'
+import type { ContentItem, HistoryOp, Rect, TextRun } from '#shared/types/doc'
 import { moveRect, normalize } from '~/utils/geometry'
 
 /** Chiave di un widget nella selezione multipla. */
 export const widgetKey = (fieldId: string, index: number) => `f:${fieldId}:${index}`
 export const itemKey = (id: string) => `i:${id}`
+/** Chiavi delle righe di testo e dei tracciati originali (la pagina è la chiave stabile della pagina). */
+export const runKey = (page: number, run: number) => `r:${page}:${run}`
+export const pathKey = (page: number, index: number) => `p:${page}:${index}`
+export const isContentKey = (key: string) => key.startsWith('r:') || key.startsWith('p:')
+
+/** Riquadro di una riga di testo in coordinate PDF. */
+export function runBounds(r: TextRun): Rect {
+  return [r.x, r.y - 0.22 * r.size, r.x + Math.max(r.width, 1), r.y + 0.85 * r.size]
+}
+
+/** Vero se `inner` sta tutto dentro `outer`. */
+export function contains(outer: Rect, inner: Rect): boolean {
+  const [o, i] = [normalize(outer), normalize(inner)]
+  return i[0] >= o[0] && i[1] >= o[1] && i[2] <= o[2] && i[3] <= o[3]
+}
+
+/** Vero se il riquadro disegnato nella pagina fa da bordo al campo (stessa regola del motore: da 2 pt dentro a 5 pt fuori). */
+export function isBorderOf(path: Rect, widget: Rect): boolean {
+  const d = [widget[0] - path[0], widget[1] - path[1], path[2] - widget[2], path[3] - widget[3]]
+  return d.every(v => v >= -2 && v <= 5)
+}
 
 /** Riquadro che contiene un elemento disegnato. */
 export function itemBounds(i: ContentItem): Rect {

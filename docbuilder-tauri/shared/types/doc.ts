@@ -99,6 +99,26 @@ export interface TextEdit {
   text: string
   /** larghezza disponibile in punti: il testo più largo viene stretto per entrarci */
   fitTo?: number
+  /** spostamento della riga nella pagina, in punti (x a destra, y verso l'alto) */
+  dx?: number
+  dy?: number
+}
+
+/** Tracciato (rettangolo, linea o figura) della pagina originale che si può selezionare e spostare */
+export interface ContentPath {
+  index: number
+  rect: Rect
+  filled: boolean
+  stroked: boolean
+  kind: 'rect' | 'line' | 'path'
+}
+
+/** Spostamento totale di un tracciato della pagina originale, in punti */
+export interface ContentMove {
+  page: number
+  index: number
+  dx: number
+  dy: number
 }
 
 export interface PageSize {
@@ -192,6 +212,8 @@ export interface ExportRequest {
   pages: PageSpec[]
   items: ContentItem[]
   headerFooter: HeaderFooter | null
+  /** tracciati spostati; le righe di testo spostate sono in `textEdits` (`dx`, `dy`) */
+  contentMoves: ContentMove[]
 }
 
 export interface TextCheck {
@@ -225,6 +247,16 @@ export interface ExportInfo {
   textResults: { oldWidth: number, newWidth: number, usedFallback: boolean }[]
 }
 
+/** Spostamento totale (non incrementale) di una riga di testo o di un tracciato della pagina originale */
+export interface ContentOffset {
+  target: 'run' | 'path'
+  /** chiave della pagina */
+  page: number
+  /** indice della riga o del tracciato */
+  index: number
+  dx: number
+  dy: number
+}
 /** Voce della cronologia: una modifica di testo o un'operazione sui campi */
 type HistoryEntry
   = | { kind: 'text', page: number, run: number, text: string, fitTo?: number }
@@ -233,6 +265,7 @@ type HistoryEntry
     | { kind: 'page', size: PageSize }
     | { kind: 'pages', op: PageOp }
     | { kind: 'field', op: FieldOp }
+    | { kind: 'content', move: ContentOffset }
 /** `batch`: le voci con lo stesso numero sono un'unica azione per annulla e ripristina */
 export type HistoryOp = HistoryEntry & { batch?: number }
 export type ItemOp

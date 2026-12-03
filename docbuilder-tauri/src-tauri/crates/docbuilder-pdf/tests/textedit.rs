@@ -162,13 +162,13 @@ fn il_ripiego_e_riusabile_e_cumulabile() {
                 page: 1,
                 run: a,
                 text: "penali conseguenti a wky".into(),
-                fit_to: None,
+                ..Default::default()
             },
             Edit {
                 page: 1,
                 run: b,
                 text: "Per la seguente classe di concorso (€)".into(),
-                fit_to: None,
+                ..Default::default()
             },
         ])
         .unwrap();
@@ -243,6 +243,7 @@ fn check(text: &str, fit_to: Option<f64>) -> docbuilder_pdf::session::TextCheck 
             run: run.index,
             text: text.into(),
             fit_to,
+            ..Default::default()
         },
     )
 }
@@ -298,6 +299,7 @@ fn restringe_il_testo_per_farlo_entrare_senza_coprire_il_campo() {
         run: run.index,
         text: long.into(),
         fit_to: Some(available),
+        ..Default::default()
     }])
     .unwrap();
     let doc = ed.finish().unwrap();

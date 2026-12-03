@@ -91,6 +91,11 @@ onBeforeUnmount(() => {
         :scale="scale"
         :page-height="size.h"
       />
+      <ContentLayer
+        :page="page"
+        :scale="scale"
+        :page-height="size.h"
+      />
       <TextLayer
         :page="page"
         :scale="scale"

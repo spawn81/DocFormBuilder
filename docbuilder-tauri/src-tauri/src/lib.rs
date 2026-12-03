@@ -10,6 +10,7 @@ pub fn run() {
             commands::new_document,
             commands::document_bytes,
             commands::text_runs,
+            commands::content_paths,
             commands::check_text_edit,
             commands::preview_document,
             commands::export_document,

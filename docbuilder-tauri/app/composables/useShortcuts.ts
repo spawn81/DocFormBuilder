@@ -41,7 +41,7 @@ export function useShortcuts() {
 
   function nudge(e: KeyboardEvent) {
     const f = editor.selectedField.value
-    const grouped = editor.group.value.size > 1
+    const grouped = editor.group.value.size > 0
     if ((!f && !grouped) || editor.tool.value !== 'select' || !e.key.startsWith('Arrow')) return
     e.preventDefault()
     const step = e.shiftKey ? 10 : 1
@@ -66,7 +66,7 @@ export function useShortcuts() {
     if (e.key === 'Escape') {
       editor.clearSelection()
       editor.tool.value = 'select'
-    } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.group.value.size > 1) {
+    } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.group.value.size > 0) {
       e.preventDefault()
       editor.deleteSelection()
     } else if ((e.key === 'Delete' || e.key === 'Backspace') && editor.selectedItemId.value) {

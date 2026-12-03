@@ -366,7 +366,7 @@ fn testo_e_campi_insieme() {
             page: 1,
             run: idx,
             text: "penali conseguenti a wky".into(),
-            fit_to: None,
+            ..Default::default()
         }],
         field_ops: vec![FieldOp::Value {
             id: f.id.clone(),

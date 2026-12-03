@@ -416,6 +416,9 @@ struct Fragment {
     tw: f64,
     ctm: M,
     clips: Vec<(usize, [f64; 4], M)>,
+    /// matrice del testo e della riga nel momento in cui il frammento viene mostrato
+    tm: M,
+    tlm: M,
 }
 
 fn show_bytes(ops: &[Object]) -> Vec<u8> {
@@ -576,6 +579,8 @@ fn analyze(doc: &Document, page_id: ObjectId) -> Result<Analysis, TextEditError>
                         tw: gs.tw,
                         ctm: gs.ctm,
                         clips: gs.clips.clone(),
+                        tm,
+                        tlm,
                     });
                 }
                 tm = mul(translate(adv, 0.0), tm);
@@ -760,7 +765,7 @@ impl ReplaceOutcome {
 }
 
 /// Modifica richiesta: `run` è l'indice restituito da `extract_runs` sul documento originale.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Edit {
     pub page: u32,
@@ -769,6 +774,11 @@ pub struct Edit {
     /// Larghezza disponibile in punti: se il testo è più largo viene stretto per entrarci.
     #[serde(default)]
     pub fit_to: Option<f64>,
+    /// Spostamento della riga nella pagina, in punti (x verso destra, y verso l'alto). Il testo resta quello indicato.
+    #[serde(default)]
+    pub dx: f64,
+    #[serde(default)]
+    pub dy: f64,
 }
 
 /// Applica modifiche di testo a un documento. I font di ripiego vengono incorporati da `finish`.
@@ -817,7 +827,7 @@ impl TextEditor {
             page,
             run: run_index,
             text: new_text.to_string(),
-            fit_to: None,
+            ..Default::default()
         }])?;
         Ok(r.remove(0))
     }
@@ -865,14 +875,38 @@ impl TextEditor {
                 };
                 outcomes[ei] = Some(out);
             }
-            if replacement.is_empty() {
+            let mut wraps: std::collections::HashMap<usize, (Vec<Operation>, Vec<Operation>)> =
+                Default::default();
+            for edit in edits
+                .iter()
+                .filter(|e| e.page == page && (e.dx != 0.0 || e.dy != 0.0))
+            {
+                let run = runs
+                    .get(edit.run)
+                    .ok_or(TextEditError::RunNotFound(edit.run))?;
+                for &fi in run {
+                    plan_move(
+                        &an.fragments[fi],
+                        edit.dx,
+                        edit.dy,
+                        &mut wraps,
+                        &mut replacement,
+                    );
+                }
+            }
+            if replacement.is_empty() && wraps.is_empty() {
                 continue;
             }
             let mut ops = Vec::with_capacity(an.content.operations.len());
             for (i, op) in an.content.operations.iter().enumerate() {
-                match replacement.remove(&i) {
-                    Some(r) => ops.extend(r),
-                    None => ops.push(op.clone()),
+                let core = replacement.remove(&i).unwrap_or_else(|| vec![op.clone()]);
+                match wraps.remove(&i) {
+                    Some((before, after)) => {
+                        ops.extend(before);
+                        ops.extend(core);
+                        ops.extend(after);
+                    }
+                    None => ops.extend(core),
                 }
             }
             let bytes = Content { operations: ops }.encode()?;
@@ -1141,6 +1175,81 @@ fn free_font_suffix(doc: &Document) -> String {
             return suffix;
         }
         n += 1;
+    }
+}
+
+/// Spostamento (dx, dy) in pagina espresso nello spazio di una matrice: il vettore che, moltiplicato per la parte lineare, dà (dx, dy).
+fn to_space(m: M, dx: f64, dy: f64) -> Option<(f64, f64)> {
+    let det = m[0] * m[3] - m[1] * m[2];
+    if det.abs() < 1e-12 {
+        return None;
+    }
+    Some(((dx * m[3] - dy * m[2]) / det, (m[0] * dy - m[1] * dx) / det))
+}
+
+fn real(v: f64) -> Object {
+    Object::Real(v as f32)
+}
+
+fn tm_op(m: M) -> Operation {
+    Operation::new("Tm", m.iter().map(|v| real(*v)).collect())
+}
+
+/// Prepara lo spostamento di un frammento: prima della sua riga di testo imposta la matrice spostata e dopo
+/// ripristina quella originale (così il testo che segue resta dov'era). Il ritaglio, se c'è, viene allargato
+/// fino a comprendere la nuova posizione.
+fn plan_move(
+    f: &Fragment,
+    dx: f64,
+    dy: f64,
+    wraps: &mut std::collections::HashMap<usize, (Vec<Operation>, Vec<Operation>)>,
+    replacement: &mut std::collections::HashMap<usize, Vec<Operation>>,
+) {
+    let Some((tx, ty)) = to_space(f.ctm, dx, dy) else {
+        return;
+    };
+    let moved = mul(f.tm, translate(tx, ty));
+    let after = mul(translate(f.advance, 0.0), f.tm);
+    // quanto il testo è avanzato dall'ultimo posizionamento della riga, in unità di testo
+    let l = f.tlm;
+    let a = if l[0].abs() > 1e-9 {
+        (after[4] - l[4]) / l[0]
+    } else if l[1].abs() > 1e-9 {
+        (after[5] - l[5]) / l[1]
+    } else {
+        0.0
+    };
+    let mut restore = vec![tm_op(f.tlm)];
+    let th = f.size * f.tz / 100.0;
+    if a.abs() > 1e-9 && th.abs() > 1e-9 {
+        restore.push(Operation::new(
+            "TJ",
+            vec![Object::Array(vec![real(-a * 1000.0 / th)])],
+        ));
+    }
+    wraps.insert(f.op_index, (vec![tm_op(moved)], restore));
+    for &(re_idx, rect, cm) in &f.clips {
+        let Some((cx, cy)) = to_space(cm, dx, dy) else {
+            continue;
+        };
+        let cur = replacement
+            .get(&re_idx)
+            .and_then(|v| v.first())
+            .map(|op| nums(&op.operands))
+            .filter(|n| n.len() == 4)
+            .map(|n| [n[0], n[1], n[2], n[3]])
+            .unwrap_or(rect);
+        let (x1, x2) = (cur[0].min(cur[0] + cur[2]), cur[0].max(cur[0] + cur[2]));
+        let (y1, y2) = (cur[1].min(cur[1] + cur[3]), cur[1].max(cur[1] + cur[3]));
+        let (nx1, nx2) = (x1.min(x1 + cx), x2.max(x2 + cx));
+        let (ny1, ny2) = (y1.min(y1 + cy), y2.max(y2 + cy));
+        replacement.insert(
+            re_idx,
+            vec![Operation::new(
+                "re",
+                vec![real(nx1), real(ny1), real(nx2 - nx1), real(ny2 - ny1)],
+            )],
+        );
     }
 }
 

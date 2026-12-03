@@ -21,9 +21,10 @@ function geometry(r: TextRun) {
   const k = props.scale
   const st = fontStyleOf(r.baseFont)
   const px = r.size * k
+  const off = editor.contentOffsets.value.get(`r:${key.value}:${r.index}`) ?? { dx: 0, dy: 0 }
   return {
-    left: r.x * k,
-    top: (props.pageHeight - r.y - r.size * 0.9) * k,
+    left: (r.x + off.dx) * k,
+    top: (props.pageHeight - (r.y + off.dy) - r.size * 0.9) * k,
     width: Math.max(r.width * k, 8),
     height: r.size * 1.15 * k,
     px,

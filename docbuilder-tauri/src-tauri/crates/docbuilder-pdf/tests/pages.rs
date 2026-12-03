@@ -133,7 +133,7 @@ fn le_modifiche_di_testo_seguono_la_chiave_non_la_posizione() {
         page: 3,
         run: 0,
         text: "P9".into(),
-        fit_to: None,
+        ..Default::default()
     }];
     let out = reload(export(three(), &r).unwrap());
     assert_eq!(order(&out), ["P9", "P1"]);

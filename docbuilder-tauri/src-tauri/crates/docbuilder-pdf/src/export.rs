@@ -92,8 +92,20 @@ pub struct ExportRequest {
     /// testo libero, linee e rettangoli (stato finale)
     pub items: Vec<ContentItem>,
     pub header_footer: Option<HeaderFooter>,
+    /// tracciati spostati; le righe di testo spostate sono in `text_edits` (`dx`, `dy`)
+    pub content_moves: Vec<ContentMove>,
 }
 
+/// Spostamento di un tracciato (rettangolo, linea o figura) della pagina originale, in punti: stato finale.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContentMove {
+    pub page: u32,
+    /// indice restituito da `Session::paths`
+    pub index: usize,
+    pub dx: f64,
+    pub dy: f64,
+}
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 pub struct PageSize {
     pub width: f64,
@@ -151,6 +163,31 @@ pub fn export_with_report(
         }
         None => false,
     });
+    req.content_moves
+        .retain_mut(|m| match plan.position(m.page) {
+            Some(p) => {
+                m.page = p;
+                true
+            }
+            None => false,
+        });
+    // i tracciati si spostano per primi: gli altri passaggi non cambiano il loro ordine nel contenuto
+    let mut by_page: std::collections::BTreeMap<u32, Vec<(usize, f64, f64)>> = Default::default();
+    for m in &req.content_moves {
+        by_page
+            .entry(m.page)
+            .or_default()
+            .push((m.index, m.dx, m.dy));
+    }
+    for (page, moves) in by_page {
+        let pid = doc
+            .get_pages()
+            .get(&page)
+            .copied()
+            .ok_or_else(|| ExportError::Pages(format!("pagina {page} non trovata")))?;
+        crate::borders::move_paths_on_page(&mut doc, pid, &moves)
+            .map_err(|e| ExportError::Text(TextEditError::from(e)))?;
+    }
     if !req.text_edits.is_empty() || !req.items.is_empty() || hf.is_some() {
         let mut ed = TextEditor::new(doc);
         if !req.text_edits.is_empty() {

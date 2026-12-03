@@ -146,6 +146,17 @@ impl Session {
         extract_runs(&self.doc, page).map_err(|e| e.to_string())
     }
 
+    /// Tracciati della pagina che si possono selezionare e spostare.
+    pub fn paths(&self, page: u32) -> Result<Vec<crate::borders::ContentPath>, String> {
+        let pid = self
+            .doc
+            .get_pages()
+            .get(&page)
+            .copied()
+            .ok_or_else(|| format!("pagina {page} non trovata"))?;
+        crate::borders::list_paths_on_page(&self.doc, pid).map_err(|e| e.to_string())
+    }
+
     /// Copia del documento originale, su cui lavorare senza tenere bloccata la sessione.
     pub fn snapshot(&self) -> Document {
         self.doc.clone()

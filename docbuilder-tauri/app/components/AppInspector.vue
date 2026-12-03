@@ -24,7 +24,7 @@ watch(() => [editor.selectedFieldId.value, editor.selectedRun.value, editor.sele
     </div>
     <div class="min-h-0 flex-1 overflow-y-auto">
       <template v-if="tab === 'props'">
-        <GroupProperties v-if="editor.group.value.size > 1" />
+        <GroupProperties v-if="editor.group.value.size > 0" />
         <ItemProperties
           v-else-if="editor.selectedItem.value"
           :key="editor.selectedItem.value.id"

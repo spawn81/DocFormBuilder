@@ -2,7 +2,9 @@
 const editor = useEditor()
 const count = computed(() => editor.group.value.size)
 const fieldCount = computed(() => [...editor.group.value].filter(k => k.startsWith('f:')).length)
-const itemCount = computed(() => count.value - fieldCount.value)
+const itemCount = computed(() => [...editor.group.value].filter(k => k.startsWith('i:')).length)
+const contentCount = computed(() => count.value - fieldCount.value - itemCount.value)
+const deletable = computed(() => fieldCount.value + itemCount.value > 0)
 const right = ref(0)
 const down = ref(0)
 
@@ -18,10 +20,10 @@ function apply() {
   <div class="flex flex-col gap-4 p-4">
     <div>
       <p class="text-sm font-medium text-highlighted">
-        {{ t('group.title', { n: count }) }}
+        {{ count === 1 ? t('group.title_one') : t('group.title', { n: count }) }}
       </p>
       <p class="tabular-nums mt-1 text-xs text-muted">
-        {{ t('group.detail', { fields: fieldCount, items: itemCount }) }}
+        {{ t('group.detail', { fields: fieldCount, items: itemCount, content: contentCount }) }}
       </p>
     </div>
     <p class="text-xs text-muted">
@@ -74,6 +76,7 @@ function apply() {
         :label="t('group.delete')"
         color="error"
         variant="ghost"
+        :disabled="!deletable"
         @click="editor.deleteSelection()"
       />
     </div>

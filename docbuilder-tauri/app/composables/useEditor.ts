@@ -1,9 +1,9 @@
 import type { PDFDocumentProxy } from 'pdfjs-dist'
-import type { ContentItem, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
+import type { ContentItem, ContentPath, DocInfo, Field, FieldKind, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, ItemOp, PageOp, PageSize, Rect, TextCheck, TextRun } from '#shared/types/doc'
 import { PX_PER_PT, clampRect, moveRect, normalize, round2, snap } from '~/utils/geometry'
-import { clampGroupDelta, intersects, itemBounds, itemKey, itemMoved, redoTarget, undoTarget, widgetKey } from '~/utils/selection'
+import { clampGroupDelta, contains, intersects, isBorderOf, isContentKey, itemBounds, itemKey, itemMoved, pathKey, redoTarget, runBounds, runKey as contentRunKey, undoTarget, widgetKey } from '~/utils/selection'
 import type { Obstacle } from '~/utils/textFit'
-import { historyFromRequest, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
+import { historyFromRequest, reduceContentOffsets, reduceFields, reduceHeaderFooter, reduceItems, reducePageState, reduceTextEdits, toExportRequest, uniqueName } from '~/utils/fieldModel'
 import { planShift } from '~/utils/textFit'
 import { loadPdfjs } from '~/utils/pdfjs'
 import { errorMessage, useBackend } from './useBackend'
@@ -28,6 +28,7 @@ const cursor = ref(0)
 const savedCursor = ref(0)
 const runs = shallowRef(new Map<number, TextRun[]>())
 const checks = shallowRef(new Map<string, TextCheck>())
+const paths = shallowRef(new Map<number, ContentPath[]>())
 const loading = ref(false)
 const previewing = ref(false)
 const tool = ref<Tool>('select')
@@ -80,6 +81,8 @@ const itemsByPage = computed(() => {
 })
 const fields = computed(() => (info.value ? reduceFields(info.value.fields, history.value, cursor.value) : new Map<string, Field>()))
 const textEdits = computed(() => reduceTextEdits(history.value, cursor.value))
+/** Spostamenti totali di righe di testo e tracciati originali, per chiave `r:<pagina>:<riga>` e `p:<pagina>:<tracciato>` */
+const contentOffsets = computed(() => reduceContentOffsets(history.value, cursor.value))
 const dirty = computed(() => cursor.value !== savedCursor.value)
 const canUndo = computed(() => cursor.value > 0)
 const canRedo = computed(() => cursor.value < history.value.length)
@@ -185,6 +188,7 @@ function groupKeyExists(key: string) {
     const w = fields.value.get(m[1]!)?.widgets[Number(m[2])]
     return !!w && posByKey.value.has(w.page)
   }
+  if (isContentKey(key)) return posByKey.value.has(Number(key.split(':')[1]))
   const it = items.value.find(i => itemKey(i.id) === key)
   return !!it && posByKey.value.has(it.page)
 }
@@ -243,6 +247,7 @@ function resetState() {
   cursor.value = 0
   savedCursor.value = 0
   runs.value = new Map()
+  paths.value = new Map()
   checks.value = new Map()
   selectedFieldId.value = null
   selectedRun.value = null
@@ -316,6 +321,21 @@ async function loadRuns(page: number) {
     m.set(page, r)
     runs.value = m
     return r
+  } catch (e) {
+    notify(t('msg.text_failed'), errorMessage(e), 'error')
+    return []
+  }
+}
+
+async function loadPaths(page: number) {
+  if (paths.value.has(page)) return paths.value.get(page)!
+  try {
+    const source = specOf(page)?.source ?? null
+    const p = source === null ? [] : await useBackend().contentPaths(source)
+    const m = new Map(paths.value)
+    m.set(page, p)
+    paths.value = m
+    return p
   } catch (e) {
     notify(t('msg.text_failed'), errorMessage(e), 'error')
     return []
@@ -597,7 +617,8 @@ function currentKeys(): Set<string> {
 
 /** Imposta la selezione: da due elementi in su è un gruppo, con uno solo è la selezione normale. */
 function setGroup(keys: Set<string>) {
-  if (keys.size >= 2) {
+  // il contenuto originale non ha una selezione singola propria: anche uno solo forma un gruppo
+  if (keys.size >= 2 || (keys.size === 1 && isContentKey([...keys][0]!))) {
     group.value = keys
     selectedFieldId.value = null
     selectedItemId.value = null
@@ -623,6 +644,11 @@ function clearSelection() {
   selectedRun.value = null
 }
 
+/** Seleziona un solo elemento originale (riga di testo o tracciato). */
+function selectContent(key: string) {
+  setGroup(new Set([key]))
+}
+
 /** Aggiunge o toglie un elemento dalla selezione (clic con Maiusc, Cmd o Ctrl). */
 function toggleSelect(key: string) {
   const keys = currentKeys()
@@ -640,6 +666,15 @@ function selectInRect(position: number, rect: Rect, additive: boolean) {
   for (const i of itemsByPage.value.get(position) ?? []) {
     if (intersects(rect, itemBounds(i))) keys.add(itemKey(i.id))
   }
+  // righe di testo e tracciati originali: solo quelli che stanno per intero nel rettangolo,
+  // altrimenti le cornici grandi verrebbero sempre prese
+  const page = keyAt(position)
+  for (const r of runs.value.get(page) ?? []) {
+    if (contains(rect, contentRect('run', page, r.index, runBounds(r)))) keys.add(contentRunKey(page, r.index))
+  }
+  for (const p of paths.value.get(page) ?? []) {
+    if (contains(rect, contentRect('path', page, p.index, p.rect))) keys.add(pathKey(page, p.index))
+  }
   setGroup(keys)
 }
 
@@ -650,13 +685,26 @@ function selectAllOnPage(position: number = currentPage.value) {
 
 const r2 = (v: number) => Math.round(v * 100) / 100
 
-interface Member { key: string, page: number, rect: Rect, widget?: { id: string, index: number }, item?: ContentItem }
+/** Riquadro di un elemento originale nella posizione attuale, con lo spostamento già fatto. */
+function contentRect(target: 'run' | 'path', page: number, index: number, base: Rect): Rect {
+  const o = contentOffsets.value.get(target === 'run' ? contentRunKey(page, index) : pathKey(page, index))
+  return o ? moveRect(base, o.dx, o.dy) : base
+}
+
+interface Member { key: string, page: number, rect: Rect, widget?: { id: string, index: number }, item?: ContentItem, content?: { target: 'run' | 'path', index: number } }
 
 function groupMembers(): Member[] {
   const out: Member[] = []
   for (const key of group.value) {
     const m = /^f:(.*):(\d+)$/.exec(key)
-    if (m) {
+    const c = /^([rp]):(\d+):(\d+)$/.exec(key)
+    if (c) {
+      const page = Number(c[2])
+      const index = Number(c[3])
+      const target = c[1] === 'r' ? 'run' : 'path'
+      const base = target === 'run' ? runs.value.get(page)?.find(r => r.index === index) : paths.value.get(page)?.find(p => p.index === index)
+      if (base) out.push({ key, page, rect: contentRect(target, page, index, 'size' in base ? runBounds(base) : base.rect), content: { target, index } })
+    } else if (m) {
       const w = fields.value.get(m[1]!)?.widgets[Number(m[2])]
       if (w) out.push({ key, page: w.page, rect: w.rect, widget: { id: m[1]!, index: Number(m[2]) } })
     } else {
@@ -677,8 +725,14 @@ function moveSelection(dx0: number, dy0: number) {
   const members = groupMembers()
   const { dx, dy } = clampGroupDelta(boundsOf(members), dx0, dy0)
   if (!dx && !dy) return
+  // il bordo di un campo che si sposta insieme al suo riquadro non va spostato due volte
+  const boxes = members.filter(m => m.content?.target === 'path').map(m => m.rect)
   const ops: HistoryOp[] = members.map((m) => {
-    if (m.widget) return { kind: 'field', op: { type: 'move', id: m.widget.id, widget: m.widget.index, rect: round2(moveRect(m.rect, dx, dy)) } }
+    if (m.content) {
+      const cur = contentOffsets.value.get(m.content.target === 'run' ? contentRunKey(m.page, m.content.index) : pathKey(m.page, m.content.index))
+      return { kind: 'content', move: { target: m.content.target, page: m.page, index: m.content.index, dx: r2((cur?.dx ?? 0) + dx), dy: r2((cur?.dy ?? 0) + dy) } }
+    }
+    if (m.widget) return { kind: 'field', op: { type: 'move', id: m.widget.id, widget: m.widget.index, rect: round2(moveRect(m.rect, dx, dy)), border: !boxes.some(b => isBorderOf(b, m.rect)) } }
     const moved = itemMoved(m.item!, dx, dy)
     const patch = moved.type === 'line'
       ? { x1: r2(moved.x1), y1: r2(moved.y1), x2: r2(moved.x2), y2: r2(moved.y2) }
@@ -719,6 +773,8 @@ function deleteSelection() {
     if (m.widget) fieldIds.add(m.widget.id)
     else itemIds.add(m.item!.id)
   }
+  // righe di testo e tracciati originali si spostano ma non si eliminano
+  if (!fieldIds.size && !itemIds.size) return
   const ops: HistoryOp[] = [
     ...[...fieldIds].map(id => ({ kind: 'field', op: { type: 'delete', id, border: deleteBorder.value } }) as HistoryOp),
     ...[...itemIds].map(id => ({ kind: 'item', op: { type: 'delete', id } }) as HistoryOp)
@@ -827,10 +883,10 @@ export function useEditor() {
   return {
     // stato
     info, pdf, dialogs, pageSizes, pageCount, pageList, items, itemsByPage, headerFooter, selectedItemId, selectedItem, blankSpec, loading, previewing, editingRun, deleteBorder, tool, drawKind, zoom, fit, currentPage, scrollRequest, selectedFieldId, selectedRun,
-    group, groupDrag, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
+    group, groupDrag, paths, contentOffsets, loadPaths, showFieldBoxes, mergeBorders, gridSize, pageScaleNow, clipboard, checks, runs,
     fields, textEdits, dirty, canUndo, canRedo, widgetsByPage, selectedField,
     // azioni
-    toggleSelect, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
+    toggleSelect, selectContent, selectInRect, selectAllOnPage, clearSelection, moveSelection, beginGroupDrag, deleteSelection, keyAt, posOf, pageNumber, deletePage, duplicatePage, movePage, openFromPath, newDocument, openDialog, addItem, addTextBox, addLine, addRect, updateItem, deleteItem, selectItem, setHeaderFooter, addPage, confirmDiscard, loadRuns, originalRunText, effectiveRunText, setRunText,
     setValue, updateField, moveWidget, deleteField, addField, addRadioChoice, copyField, pasteField, duplicateField,
     activeCollisions, fitRun, unfitRun, shiftFieldsForRun, undo, redo, goToPage, selectField, setZoom, scale,
     exportPdf, saveProject, openProject, notify, takenNames

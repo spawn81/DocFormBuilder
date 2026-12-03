@@ -43,6 +43,10 @@ fn handle(
             let page = body["page"].as_u64().ok_or("page")? as u32;
             json(serde_json::to_vec(&session.lock().unwrap().runs(page)?).unwrap())
         }
+        "/api/paths" => {
+            let page = body["page"].as_u64().ok_or("page")? as u32;
+            json(serde_json::to_vec(&session.lock().unwrap().paths(page)?).unwrap())
+        }
         "/api/check" => {
             let edit: Edit =
                 serde_json::from_value(body["edit"].clone()).map_err(|e| e.to_string())?;

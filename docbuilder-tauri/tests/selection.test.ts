@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { ContentItem, HistoryOp } from '../shared/types/doc'
-import { clampGroupDelta, intersects, itemBounds, itemMoved, redoTarget, undoTarget } from '../app/utils/selection'
+import { reduceContentOffsets, historyFromRequest, toExportRequest } from '../app/utils/fieldModel'
+import { clampGroupDelta, contains, intersects, isBorderOf, isContentKey, itemBounds, itemMoved, pathKey, redoTarget, runBounds, runKey, undoTarget } from '../app/utils/selection'
 
 describe('selezione multipla', () => {
   it('intersects riconosce sovrapposizioni e bordi che si toccano', () => {
@@ -50,5 +51,65 @@ describe('annulla e ripristina a gruppi', () => {
     const two = [op(1), op(1), op(2), op(2)]
     expect(undoTarget(two, 4)).toBe(2)
     expect(redoTarget(two, 2)).toBe(4)
+  })
+})
+
+describe('contenuto originale', () => {
+  it('runBounds comprende discendenti e ascendenti del testo', () => {
+    const r = { index: 0, text: 'x', font: 'F', baseFont: 'F', size: 10, x: 50, y: 100, width: 80, fragments: 1 }
+    expect(runBounds(r)).toEqual([50, 97.8, 130, 108.5])
+  })
+  it('contains vuole l\'elemento per intero dentro il rettangolo', () => {
+    expect(contains([0, 0, 100, 100], [10, 10, 20, 20])).toBe(true)
+    expect(contains([0, 0, 100, 100], [90, 90, 110, 95])).toBe(false)
+  })
+  it('isBorderOf segue la regola del motore: da 2 pt dentro a 5 pt fuori', () => {
+    expect(isBorderOf([9, 9, 111, 31], [10, 10, 110, 30])).toBe(true)
+    expect(isBorderOf([10, 10, 110, 30], [10, 10, 110, 30])).toBe(true)
+    expect(isBorderOf([4, 10, 110, 30], [10, 10, 110, 30])).toBe(false)
+    expect(isBorderOf([13, 10, 110, 30], [10, 10, 110, 30])).toBe(false)
+    expect(isBorderOf([0, 0, 300, 300], [10, 10, 110, 30])).toBe(false)
+  })
+  it('le chiavi distinguono righe, tracciati e contenuto', () => {
+    expect(runKey(2, 7)).toBe('r:2:7')
+    expect(pathKey(2, 7)).toBe('p:2:7')
+    expect(isContentKey('r:2:7') && isContentKey('p:1:0')).toBe(true)
+    expect(isContentKey('f:12_0:0') || isContentKey('i:abc')).toBe(false)
+  })
+})
+
+describe('spostamenti del contenuto nella richiesta', () => {
+  const BASE = [{ w: 595, h: 842 }, { w: 595, h: 842 }]
+  const h: HistoryOp[] = [
+    { kind: 'content', move: { target: 'run', page: 1, index: 3, dx: 5, dy: -10 } },
+    { kind: 'content', move: { target: 'path', page: 1, index: 0, dx: 0, dy: -20 } },
+    { kind: 'text', page: 1, run: 4, text: 'nuovo' },
+    { kind: 'content', move: { target: 'run', page: 1, index: 4, dx: 1, dy: 1 } },
+    { kind: 'content', move: { target: 'run', page: 2, index: 0, dx: 9, dy: 9 } },
+    { kind: 'content', move: { target: 'run', page: 2, index: 0, dx: 0, dy: 0 } }
+  ]
+  const original = (_p: number, r: number) => `orig${r}`
+  it('uno spostamento è assoluto: l\'ultimo vince e quello a zero lo annulla', () => {
+    const m = reduceContentOffsets(h, h.length)
+    expect([...m.keys()].sort()).toEqual(['p:1:0', 'r:1:3', 'r:1:4'])
+    expect(m.get('r:1:3')).toMatchObject({ dx: 5, dy: -10 })
+  })
+  it('una riga spostata entra tra le modifiche con il suo testo, i tracciati in contentMoves', () => {
+    const req = toExportRequest(h, h.length, BASE, original)
+    expect(req.contentMoves).toEqual([{ page: 1, index: 0, dx: 0, dy: -20 }])
+    expect(req.textEdits).toContainEqual({ page: 1, run: 3, text: 'orig3', dx: 5, dy: -10 })
+    expect(req.textEdits).toContainEqual({ page: 1, run: 4, text: 'nuovo', fitTo: undefined, dx: 1, dy: 1 })
+  })
+  it('gli spostamenti sulle pagine eliminate spariscono', () => {
+    const del: HistoryOp[] = [...h, { kind: 'pages', op: { type: 'delete', key: 1 } }]
+    const req = toExportRequest(del, del.length, BASE, original)
+    expect(req.contentMoves).toEqual([])
+    expect(req.textEdits).toEqual([])
+  })
+  it('un progetto salvato ripristina gli spostamenti', () => {
+    const req = toExportRequest(h, h.length, BASE, original)
+    const back = historyFromRequest(req)
+    expect(toExportRequest(back, back.length, BASE, original)).toEqual(req)
+    expect(reduceContentOffsets(back, back.length).size).toBe(3)
   })
 })

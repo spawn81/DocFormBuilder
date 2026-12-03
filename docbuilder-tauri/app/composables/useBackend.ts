@@ -1,4 +1,4 @@
-import type { DocInfo, ExportInfo, ExportRequest, Project, TextCheck, TextEdit, TextRun } from '#shared/types/doc'
+import type { ContentPath, DocInfo, ExportInfo, ExportRequest, Project, TextCheck, TextEdit, TextRun } from '#shared/types/doc'
 
 export interface Backend {
   readonly native: boolean
@@ -7,6 +7,7 @@ export interface Backend {
   newDocument(width: number, height: number, pages: number): Promise<DocInfo>
   documentBytes(): Promise<Uint8Array>
   textRuns(page: number): Promise<TextRun[]>
+  contentPaths(page: number): Promise<ContentPath[]>
   checkTextEdit(edit: TextEdit): Promise<TextCheck>
   previewDocument(request: ExportRequest): Promise<Uint8Array>
   pickExportPath(defaultName: string): Promise<string | null>
@@ -44,6 +45,7 @@ function tauriBackend(): Backend {
       return new Uint8Array(await call<ArrayBuffer>('document_bytes'))
     },
     textRuns: page => call<TextRun[]>('text_runs', { page }),
+    contentPaths: page => call<ContentPath[]>('content_paths', { page }),
     checkTextEdit: edit => call<TextCheck>('check_text_edit', { edit }),
     async previewDocument(request) {
       return new Uint8Array(await call<ArrayBuffer>('preview_document', { request }))
@@ -101,6 +103,7 @@ function browserBackend(): Backend {
     newDocument: async (width, height, pages) => (await post('/new', { width, height, pages })).json(),
     documentBytes: async () => new Uint8Array(await (await fetch(`${base}/bytes`)).arrayBuffer()),
     textRuns: async page => (await post('/runs', { page })).json(),
+    contentPaths: async page => (await post('/paths', { page })).json(),
     checkTextEdit: async edit => (await post('/check', { edit })).json(),
     previewDocument: async request => new Uint8Array(await (await post('/preview', { request })).arrayBuffer()),
     pickExportPath: unavailable,

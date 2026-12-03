@@ -1,6 +1,6 @@
 import type { MessageKey } from '~/locales/it'
 import { t } from '~/utils/i18n'
-import type { ContentItem, ExportRequest, Field, FieldOp, FieldPatch, FieldValue, HeaderFooter, HistoryOp, NewField, PageSpec, Rect, Rgb, TextEdit } from '#shared/types/doc'
+import type { ContentItem, ContentMove, ExportRequest, Field, FieldOp, FieldPatch, FieldValue, HeaderFooter, ContentOffset, HistoryOp, NewField, PageSpec, Rect, Rgb, TextEdit } from '#shared/types/doc'
 
 const rgb = (a: number[] | undefined): Rgb | null => (a && a.length >= 3 ? [a[0]!, a[1]!, a[2]!] : a && a.length === 1 ? [a[0]!, a[0]!, a[0]!] : null)
 
@@ -139,11 +139,40 @@ export function reducePageState(history: HistoryOp[], count: number, base: { w: 
   return { pages, nextKey: maxKey + 1 }
 }
 export const reducePages = (history: HistoryOp[], count: number, base: { w: number, h: number }[]) => reducePageState(history, count, base).pages
+export const contentKey = (target: 'run' | 'path', page: number, index: number) => `${target === 'run' ? 'r' : 'p'}:${page}:${index}`
+/** Spostamenti totali di righe di testo e tracciati dopo le prime `count` voci della cronologia. */
+export function reduceContentOffsets(history: HistoryOp[], count: number): Map<string, ContentOffset> {
+  const m = new Map<string, ContentOffset>()
+  for (const h of history.slice(0, count)) {
+    if (h.kind !== 'content') continue
+    const k = contentKey(h.move.target, h.move.page, h.move.index)
+    if (h.move.dx || h.move.dy) m.set(k, h.move)
+    else m.delete(k)
+  }
+  return m
+}
 /** Richiesta da inviare al motore (anteprima ed esportazione). Le modifiche di testo che tornano all'originale vengono scartate. */
 export function toExportRequest(history: HistoryOp[], count: number, base: { w: number, h: number }[], original: (page: number, run: number) => string | undefined): ExportRequest {
   const pages = reducePages(history, count, base)
   const keys = new Set(pages.map(p => p.key))
   const textEdits = [...reduceTextEdits(history, count).values()].filter(e => keys.has(e.page) && original(e.page, e.run) !== e.text)
+  const contentMoves: ContentMove[] = []
+  for (const o of reduceContentOffsets(history, count).values()) {
+    if (!keys.has(o.page)) continue
+    if (o.target === 'path') {
+      contentMoves.push({ page: o.page, index: o.index, dx: o.dx, dy: o.dy })
+      continue
+    }
+    // una riga spostata viaggia nella lista delle modifiche di testo, con il testo che ha
+    const edit = textEdits.find(e => e.page === o.page && e.run === o.index)
+    if (edit) {
+      edit.dx = o.dx
+      edit.dy = o.dy
+    } else {
+      const text = original(o.page, o.index)
+      if (text !== undefined) textEdits.push({ page: o.page, run: o.index, text, dx: o.dx, dy: o.dy })
+    }
+  }
   const fieldOps = history.slice(0, count).flatMap(h => (h.kind === 'field' ? [h.op] : []))
   return {
     textEdits,
@@ -151,6 +180,7 @@ export function toExportRequest(history: HistoryOp[], count: number, base: { w: 
     extraPages: [],
     pages,
     items: reduceItems(history, count).filter(i => keys.has(i.page)),
+    contentMoves,
     headerFooter: reduceHeaderFooter(history, count)
   }
 }
@@ -162,7 +192,9 @@ export function historyFromRequest(r: ExportRequest): HistoryOp[] {
     ...(r.fieldOps ?? []).map(op => ({ kind: 'field', op }) as HistoryOp),
     ...(r.items ?? []).map(item => ({ kind: 'item', op: { type: 'add', item } }) as HistoryOp),
     ...(r.headerFooter ? [{ kind: 'headerFooter', value: r.headerFooter } as HistoryOp] : []),
-    ...(r.textEdits ?? []).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp)
+    ...(r.textEdits ?? []).map(t => ({ kind: 'text', page: t.page, run: t.run, text: t.text, fitTo: t.fitTo }) as HistoryOp),
+    ...(r.textEdits ?? []).filter(t => t.dx || t.dy).map(t => ({ kind: 'content', move: { target: 'run', page: t.page, index: t.run, dx: t.dx ?? 0, dy: t.dy ?? 0 } }) as HistoryOp),
+    ...(r.contentMoves ?? []).map(m => ({ kind: 'content', move: { target: 'path', page: m.page, index: m.index, dx: m.dx, dy: m.dy } }) as HistoryOp)
   ]
 }
 
