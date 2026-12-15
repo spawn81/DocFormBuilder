@@ -65,7 +65,7 @@ sovrapporsi al contenuto vicino e viene segnalato.
 
 ## Sviluppo
 
-Richiede Node ≥ 22.12 (testato con 22.17), pnpm 12 e Rust stabile.
+Richiede Node ≥ 22.12 (testato con 24.16), pnpm 12 e Rust stabile.
 Su Linux servono anche le dipendenze di sistema di Tauri (`libwebkit2gtk-4.1-dev` e altre, vedi `.github/workflows/ci.yml`).
 
 ```bash
