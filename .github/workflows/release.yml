@@ -27,7 +27,7 @@ jobs:
           package_json_file: docbuilder-tauri/package.json
       - uses: actions/setup-node@v7
         with:
-          node-version: 22
+          node-version: 24
           cache: pnpm
           cache-dependency-path: docbuilder-tauri/pnpm-lock.yaml
       - uses: dtolnay/rust-toolchain@stable
